@@ -665,7 +665,17 @@ class ClaudeVoice:
                 if time.time() - t0 > 3.0:   # Claude never answered: just close
                     return
                 continue
-            if time.time() > getattr(self, "last_activity", 0) + 1.0:   # reply finished and has been spoken
+            now = time.time()
+            if self.meter_ok:
+                # real sound: done as soon as the goodbye has been heard and then gone quiet
+                heard = getattr(self, "speaking_until", 0) > t0
+                text_still = now < getattr(self, "last_ai_change", 0) + 1.2
+                if heard and now > self.speaking_until + 0.3 and not text_still:
+                    return
+                if not heard and now > getattr(self, "last_ai_change", 0) + 5.0:   # never made a sound
+                    return
+                continue
+            if now > getattr(self, "last_activity", 0) + 1.0:   # fallback estimate
                 return
 
     def stop(self):
