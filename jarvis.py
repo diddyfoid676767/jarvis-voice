@@ -723,8 +723,13 @@ class ClaudeVoice:
                         self.state = "closed"
                         self._window(browser, page, "minimized")
                         self.closed.set()
-                        if S["autoMemory"] and transcript and deleted and not self.memory_paused:
-                            self._extract_memory(page, transcript)   # runs hidden, after Claude's window is already put away
+                        if S["autoMemory"] and deleted and not self.memory_paused and self.cmds.empty():
+                            prev = getattr(self, "deferred_transcript", "")
+                            self.deferred_transcript = ""
+                            if transcript or prev:
+                                self._extract_memory(page, (prev + "\n" + transcript).strip())
+                        elif transcript and S["autoMemory"] and deleted:
+                            self.deferred_transcript = (getattr(self, "deferred_transcript", "") + "\n" + transcript).strip()   # runs hidden, after Claude's window is already put away
                         self._prepare(page)      # get the next chat ready ahead of time
                     elif self.state == "open":
                         try:
@@ -903,20 +908,28 @@ class ClaudeVoice:
                 return
             deadline = time.time() + 60
             last, stable_since = "", time.time()
+            interrupted = False
             while time.time() < deadline:
                 time.sleep(2)
+                if not self.cmds.empty():     # you said "Hey Jarvis" again: stop, you come first
+                    interrupted = True
+                    break
                 r = page.evaluate(self.READ_JS)
                 cur = r.get("ai", "")
                 if cur != last:
                     last, stable_since = cur, time.time()
                 elif cur and time.time() - stable_since > 4:
                     break
+            if interrupted:
+                self.deferred_transcript = transcript   # try again after the next chat
+                log("Memory step paused because you asked again; it will run later")
+                last = ""
             notes = [ln.strip()[5:].strip() for ln in last.splitlines() if ln.strip().upper().startswith("NOTE:")]
             notes = [n for n in notes if n and n.upper() != "NONE"][:3]
             if notes:
                 added = add_auto_notes(notes)
                 log(f"Memory: saved {len(added)} new note(s): {added}")
-            else:
+            elif not interrupted:
                 log("Memory: nothing worth saving this time")
             if S["deleteChats"] and not self._delete_chat(page, page.url):
                 self.memory_paused = True   # don't let hidden memory chats pile up if they can't be deleted
@@ -929,6 +942,8 @@ class ClaudeVoice:
         if self.prepared and "/chat/" in page.url:
             return          # already have a ready chat; don't make another
         self.prepared = False
+        if not self.cmds.empty():
+            return          # you've already asked again; open that instead
         if not S["prepareAhead"] or not S["claudeVoice"] or not is_active() or not (S.get("persona") or "").strip():
             return
         try:
