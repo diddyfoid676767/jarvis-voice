@@ -161,12 +161,12 @@ class Display:
         self.timers = []  # list of dicts {label, endsAt(datetime)}
         threading.Thread(target=self._sender, daemon=True).start()
 
-    def show(self, state, heard="", title="", text="", icon="", seconds=None, mode="", images=None):
+    def show(self, state, heard="", title="", text="", icon="", seconds=None, mode="", images=None, control=None):
         with self.lock:
             self.id += 1
             self.latest = {
                 "id": self.id, "state": state, "heard": heard, "title": title,
-                "text": text, "icon": icon, "mode": mode, "images": images or [],   # mode: only used by state "chat" (listening / thinking / speaking)
+                "text": text, "icon": icon, "mode": mode, "images": images or [], "control": control or "",   # mode: only used by state "chat" (listening / thinking / speaking)
                 "showSeconds": seconds or S["showSeconds"],
                 "timers": [{"label": t["label"], "endsAt": t["endsAt"].isoformat(timespec="seconds")}
                            for t in self.timers],
@@ -799,6 +799,13 @@ class ClaudeVoice:
             if now > getattr(self, "last_activity", 0) + 1.0:   # fallback estimate
                 return
 
+    def pause(self):
+        """Stop voice mode but keep the chat (not deleted); the next 'Hey Jarvis' picks it up again."""
+        if self.state == "open":
+            self.closed = threading.Event()
+            self.cmds.put("pause")
+            self.closed.wait(20)
+
     def stop(self):
         if self.state == "open":
             self.closed = threading.Event()
@@ -883,7 +890,14 @@ class ClaudeVoice:
                                     threading.Thread(target=_tidy_later, daemon=True).start()
                             if "login" in page.url or "/logout" in page.url:
                                 raise RuntimeError("NOT_SIGNED_IN")
-                            used_prepared = bool(self.prepared) and "/chat/" in page.url
+                            resume = getattr(self, "paused_url", "")
+                            self.paused_url = ""
+                            if resume:
+                                if resume not in page.url:
+                                    page.goto(resume)
+                                    page.wait_for_load_state("domcontentloaded")
+                                log("Resuming the paused chat")
+                            used_prepared = bool(resume) or (bool(self.prepared) and "/chat/" in page.url)
                             self.prepared = False
                             if not used_prepared and not page.url.startswith(S["claudeUrl"].split("?")[0]):
                                 page.goto(S["claudeUrl"])
@@ -939,6 +953,19 @@ class ClaudeVoice:
                             except Exception:
                                 pass
                         self.result.set()
+                    elif cmd == "pause":
+                        try:
+                            self.paused_url = page.url if "/chat/" in page.url else ""
+                            if self.paused_url:
+                                page.goto(self.paused_url)      # reloading the chat leaves voice mode but keeps the chat
+                                log(f"Chat paused ({self.paused_url})")
+                        except Exception as e:
+                            self.paused_url = ""
+                            log(f"Pause problem: {str(e)[:100]}")
+                        self.state = "closed"
+                        self.closing = False
+                        self._window(browser, page, "minimized")
+                        self.closed.set()
                     elif cmd == "close":
                         transcript, deleted = "", True
                         try:
@@ -986,8 +1013,13 @@ class ClaudeVoice:
                                 and now_t - user_changed_at > 1.0:
                             self._pics_done = cur[0]
                             topic = show_topic(" " + cur[0].lower() + " ")
-                            if topic:
+                            if re.search(PAUSE_RE, cur[0].lower()):
+                                log(f"Pause requested ({cur[0][:60]!r})")
+                                self.pause_requested = True
+                            elif topic:
                                 threading.Thread(target=self._show_pictures, args=(topic, cur[0][:140]), daemon=True).start()
+                            else:
+                                threading.Thread(target=run_voice_command, args=(cur[0],), daemon=True).start()
                         # What the TV shows: you talking (listening), Claude working (thinking), Claude talking (speaking)
                         if self.meter_ok:
                             speaking_now = now_t < self.speaking_until      # real sound from Claude's window
@@ -1223,6 +1255,8 @@ class ClaudeVoice:
 
     def _prepare(self, page):
         """While idle, get the next chat ready: fresh chat page with the intro message already sent and answered."""
+        if getattr(self, "paused_url", ""):
+            return          # a chat is paused: leave that page alone
         if self.prepared and "/chat/" in page.url:
             return          # already have a ready chat; don't make another
         self.prepared = False
@@ -1452,6 +1486,106 @@ def hand_to_claude(heard):
     return ("", "Claude is listening", "Just talk.\nSay \"Hey Jarvis\" to finish.", "🎙️")
 
 
+
+# ---- spoken commands read from what Claude's voice mode heard (pause chat, play on Spotify, put something on the TV)
+PAUSE_RE = r"\b(pause (?:the )?(?:chat|conversation|jarvis)|hold (?:the )?chat|pause for now)\b"
+SPOTIFY_RE = r"\b(?:play|put on|queue up)\s+(.+?)\s+(?:on|in|using)\s+spotify\b|\bspotify[, ]+play\s+(.+)"
+TV_RE = r"\b(?:put|show|open|bring up|pull up|play|throw|cast)\s+(.+?)\s+(?:on|onto|to)\s+(?:the\s+)?(?:tv|telly|big screen|screen)\b"
+BACK_RE = r"\b(?:back to (?:the )?dashboard|close (?:the )?(?:tv )?(?:page|window|browser)|take (?:that|it) off (?:the )?(?:tv|screen))\b"
+TV_SITES = {"youtube": "https://www.youtube.com/", "netflix": "https://www.netflix.com/", "twitch": "https://www.twitch.tv/",
+            "disney plus": "https://www.disneyplus.com/", "disney+": "https://www.disneyplus.com/",
+            "prime video": "https://www.primevideo.com/", "abc iview": "https://iview.abc.net.au/", "iview": "https://iview.abc.net.au/",
+            "sbs on demand": "https://www.sbs.com.au/ondemand/", "stan": "https://www.stan.com.au/", "kayo": "https://kayosports.com.au/",
+            "afl": "https://www.afl.com.au/", "bom": "https://www.bom.gov.au/", "google": "https://www.google.com/"}
+
+
+def tv_url(what):
+    """'youtube lofi beats' -> a YouTube search; 'netflix' -> its site; a web address -> itself; anything else -> a Google search."""
+    w = what.strip().lower()
+    m = re.match(r"^(https?://\S+|[\w-]+(?:\.[\w-]+)+(?:/\S*)?)$", w.replace(" dot ", "."))
+    if m:
+        u = m.group(1)
+        return u if u.startswith("http") else "https://" + u
+    for name, url in TV_SITES.items():
+        if w == name or w == name + " website":
+            return url
+    if w.startswith("youtube "):
+        return "https://www.youtube.com/results?search_query=" + urllib.parse.quote(w[8:].replace("on youtube", "").strip())
+    if w.endswith(" on youtube"):
+        return "https://www.youtube.com/results?search_query=" + urllib.parse.quote(w[:-11])
+    return "https://www.google.com/search?q=" + urllib.parse.quote(w)
+
+
+_TV_PROC = [None]
+
+
+def open_on_tv(url):
+    """Opens a normal Chrome window, fullscreen, in front of the dashboard. 'back to dashboard' closes it."""
+    import subprocess, shutil
+    close_tv_page()
+    cands = [os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+             os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+             os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"), shutil.which("chrome") or ""]
+    exe = next((c for c in cands if c and os.path.exists(c)), None)
+    if not exe:
+        log("Couldn't find Chrome to show a page on the TV")
+        return False
+    prof = os.path.join(HERE, "tv-chrome")      # its own profile, so it never touches the dashboard or Claude windows
+    _TV_PROC[0] = subprocess.Popen([exe, f"--user-data-dir={prof}", "--new-window", "--start-fullscreen", "--no-first-run",
+                                    "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", url])
+    log(f"Put {url} on the TV")
+    return True
+
+
+def close_tv_page():
+    import subprocess
+    try:
+        if _TV_PROC[0] is not None and _TV_PROC[0].poll() is None:
+            subprocess.run(["taskkill", "/PID", str(_TV_PROC[0].pid), "/T", "/F"], capture_output=True, creationflags=0x08000000)
+        _TV_PROC[0] = None
+        subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                        "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { $_.CommandLine -like '*tv-chrome*' } | "
+                        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                       capture_output=True, timeout=15, creationflags=0x08000000)
+    except Exception:
+        pass
+
+
+def play_spotify(query):
+    """Opens the Spotify app on its search page for the query (the app must be installed and signed in)."""
+    try:
+        os.startfile("spotify:search:" + urllib.parse.quote(query))
+        log(f"Opened Spotify search for '{query}'")
+        return True
+    except Exception as e:
+        log(f"Couldn't open Spotify ({e!r}); trying the web player")
+        try:
+            os.startfile("https://open.spotify.com/search/" + urllib.parse.quote(query))
+            return True
+        except Exception:
+            return False
+
+
+def run_voice_command(said):
+    """Returns a short label if 'said' was a laptop/TV command that was carried out, else None."""
+    t = " " + re.sub(r"[^\w\s+'.:/-]", " ", said.lower()) + " "
+    t = " ".join(t.split())
+    if re.search(BACK_RE, t):
+        close_tv_page(); DISPLAY.show("idle")
+        return "back"
+    m = re.search(SPOTIFY_RE, t)
+    if m:
+        q = (m.group(1) or m.group(2) or "").strip()
+        if q:
+            return "spotify" if play_spotify(q) else None
+    m = re.search(TV_RE, t)
+    if m and not re.search(SHOW_SKIP, m.group(1)):
+        what = m.group(1).strip()
+        if what and what not in ("it", "that", "this"):
+            return "tv" if open_on_tv(tv_url(what)) else None
+    return None
+
+
 def busy_marker():
     """Keeps a '.busy' file fresh while Jarvis is in a chat or speaking, so the updater never restarts it mid-conversation."""
     path = os.path.join(HERE, ".busy")
@@ -1645,6 +1779,17 @@ def main():
                             said_end = " ".join(heard_txt.replace("[unk]", " ").split()) == "goodbye for now"
                     except Exception:
                         pass
+                if getattr(CLAUDE, "pause_requested", False):
+                    CLAUDE.pause_requested = False
+                    log("Pausing the chat. Letting Claude finish its reply first.")
+                    CLAUDE.finish_speaking(time.time())
+                    CLAUDE.closing = True
+                    DISPLAY.show("idle"); chime("done")
+                    CLAUDE.pause()
+                    while not audio.empty():
+                        audio.get_nowait()
+                    wake.reset()
+                    continue
                 if said_end:
                     log(f"Close phrase heard ({heard_txt!r}). Letting Claude finish saying goodbye, then closing.")
                     CLAUDE.finish_speaking(time.time())
