@@ -399,14 +399,21 @@ async function loadCalendar() {
 }
 
 // ---- Watch data from the local helper (not set up yet) ----
+let healthOk = false;
 async function loadHealth() {
   if (!CONFIG.helperUrl) return;
+  let next = 5*60000;                       // refresh every 5 minutes once it works
   try {
-    const d = await (await fetch(CONFIG.helperUrl + "/health", {cache:"no-store"})).json(); // { steps, sleepMinutes, restingHr }
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 45000);
+    const r = await fetch(CONFIG.helperUrl + "/health", {cache:"no-store", signal: ctl.signal}); clearTimeout(to);
+    const d = await r.json();                // { steps, sleepMinutes, restingHr } or { error }
+    if (d.error) throw new Error(d.error);
     if (d.steps != null) $("steps").textContent = Number(d.steps).toLocaleString("en-AU");
     if (d.sleepMinutes != null) $("sleep").textContent = Math.floor(d.sleepMinutes/60)+"h "+(d.sleepMinutes%60)+"m";
     if (d.restingHr != null) $("hr").textContent = Math.round(d.restingHr)+" bpm";
-  } catch (e) { /* helper not running; keep dashes */ }
+    healthOk = true;
+  } catch (e) { next = 30000; }              // helper not ready (just started?): try again in 30 seconds, keep any old numbers
+  setTimeout(loadHealth, next);
 }
 
 
@@ -518,7 +525,7 @@ tick(); setInterval(tick, 1000);
 pollJarvis(); setInterval(pollJarvis, 350); setInterval(renderTimers, 500);
 loadWeather();
 loadCalendar();
-loadHealth(); setInterval(loadHealth, 10*60000);
+loadHealth();
 }
 </script>
 </body>
