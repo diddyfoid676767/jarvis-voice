@@ -1634,11 +1634,11 @@ def main():
                 said_end = False
                 if end_rec is not None and data is not None:
                     try:
+                        # Only act on a finished utterance (a short pause after it), and only when the whole thing is
+                        # the close phrase, so "stop chat" in the middle of a sentence doesn't end the conversation.
                         if end_rec.AcceptWaveform(data):
                             heard_txt = json.loads(end_rec.Result()).get("text", "")
-                        else:
-                            heard_txt = json.loads(end_rec.PartialResult()).get("partial", "")
-                        said_end = any(ph in heard_txt for ph in S["endPhrases"])
+                            said_end = " ".join(heard_txt.replace("[unk]", " ").split()) in S["endPhrases"]
                     except Exception:
                         pass
                 if said_end:
