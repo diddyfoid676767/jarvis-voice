@@ -35,6 +35,7 @@ DEFAULTS = {
     "voiceRate": 0,             # -10 (slow) .. 10 (fast)
     "listenSeconds": 7,
     "showSeconds": 12,
+    "quietHours": False,          # True = use the activeFrom/activeUntil times below (Jarvis sleeps overnight). False = always listening.
     "activeFrom": "00:00",        # Jarvis wakes up (and gives a morning hello). Quiet hours are off for now: 00:00 to 24:00 = always listening.
     "activeUntil": "24:00",       # Put "21:30" here and "07:00" above to bring back the nightly quiet hours (timers still ring)
     "morningHello": True,
@@ -1408,6 +1409,8 @@ def update_watcher():
 
 
 def is_active(now=None):
+    if not S.get("quietHours", False):
+        return True            # quiet hours are off, whatever times are in the settings file
     n = (now or dt.datetime.now()).strftime("%H:%M")
     a, b = S["activeFrom"], S["activeUntil"]
     return (a <= n < b) if a <= b else (n >= a or n < b)
