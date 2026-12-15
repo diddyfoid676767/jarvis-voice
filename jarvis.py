@@ -50,7 +50,7 @@ DEFAULTS = {
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
-    "claudeIdleSeconds": 25,      # the chat ends by itself after this much quiet (nobody talking)
+    "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "chimeVolume": 0.6,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
