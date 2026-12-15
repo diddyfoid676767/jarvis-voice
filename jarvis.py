@@ -575,6 +575,7 @@ class ClaudeVoice:
         self.prepared = False
         self.meter_ok = False
         self.speaking_until = 0.0
+        self.closing = False        # set while "end chat" is being handled, so the TV stays on the dashboard
 
     @property
     def active(self):
@@ -661,7 +662,7 @@ class ClaudeVoice:
             time.sleep(0.3)
             began = getattr(self, "last_ai_change", 0) > t0
             if not began:
-                if time.time() - t0 > 5.0:   # Claude never answered: just close
+                if time.time() - t0 > 3.0:   # Claude never answered: just close
                     return
                 continue
             if time.time() > getattr(self, "last_activity", 0) + 1.0:   # reply finished and has been spoken
@@ -729,7 +730,7 @@ class ClaudeVoice:
                 start_url = page.url
                 while self.proc is not None and self.proc.poll() is None:
                     try:
-                        cmd = self.cmds.get(timeout=0.25)
+                        cmd = self.cmds.get(timeout=0.1)
                     except queue.Empty:
                         cmd = None
                     if cmd == "open":
@@ -778,6 +779,7 @@ class ClaudeVoice:
                             if not clicked:
                                 raise RuntimeError("Couldn't find Claude's voice button")
                             self.state = "open"
+                            self.closing = False
                             self.opened_at = time.time()
                             shown = ("", "")
                             sent = None; ai_changed_at = 0.0; user_changed_at = 0.0
@@ -807,6 +809,7 @@ class ClaudeVoice:
                         except Exception as e:
                             log(f"Close problem: {str(e)[:120]}")
                         self.state = "closed"
+                        self.closing = False
                         self._window(browser, page, "minimized")
                         self.closed.set()
                         if S["autoMemory"] and deleted and not self.memory_paused and self.cmds.empty():
@@ -817,7 +820,7 @@ class ClaudeVoice:
                         elif transcript and S["autoMemory"] and deleted:
                             self.deferred_transcript = (getattr(self, "deferred_transcript", "") + "\n" + transcript).strip()   # runs hidden, after Claude's window is already put away
                         self._prepare(page)      # get the next chat ready ahead of time
-                    elif self.state == "open":
+                    elif self.state == "open" and not self.closing:
                         try:
                             r = page.evaluate(self.READ_JS)
                         except Exception:
@@ -842,8 +845,8 @@ class ClaudeVoice:
                         else:
                             mode = "listening"
                         text = clean_reply(cur[1])
-                        if len(text) > 420:
-                            text = text[:420].rsplit(" ", 1)[0] + "..."
+                        if len(text) > 1200:
+                            text = text[:1200].rsplit(" ", 1)[0] + "..."   # the screen shrinks the font to fit
                         heard_txt = "" if cur[0].startswith("You are Jarvis") else cur[0][:140]   # don't show the hidden intro message
                         view = (mode, heard_txt, text)
                         if view != sent:
@@ -1440,7 +1443,9 @@ def main():
                     log("Close phrase heard. Letting Claude finish saying goodbye, then closing.")
                     CLAUDE.finish_speaking(time.time())
                     log("Closing Claude.")
-                    CLAUDE.stop(); DISPLAY.show("idle"); chime("done")
+                    CLAUDE.closing = True
+                    DISPLAY.show("idle"); chime("done")     # back to the dashboard straight away; tidy-up happens behind the scenes
+                    CLAUDE.stop()
                     while not audio.empty():
                         audio.get_nowait()
                     wake.reset()
@@ -1450,7 +1455,9 @@ def main():
                 if (now_t - CLAUDE.opened_at > float(S["claudeGraceSeconds"]) and quiet > float(S["claudeIdleSeconds"])) \
                         or now_t - CLAUDE.opened_at > 60 * float(S["claudeMaxMinutes"]):
                     log(f"Chat finished (quiet for {quiet:.0f}s). Closing Claude.")
-                    CLAUDE.stop(); DISPLAY.show("idle"); chime("done")
+                    CLAUDE.closing = True
+                    DISPLAY.show("idle"); chime("done")
+                    CLAUDE.stop()
                     while not audio.empty():
                         audio.get_nowait()
                     wake.reset()
@@ -1466,9 +1473,10 @@ def main():
                 if time.time() - CLAUDE.opened_at < 12 or score < 0.8:
                     wake.reset()      # too soon after opening, or not sure: ignore (probably Claude's own voice)
                     continue
-                CLAUDE.stop()
+                CLAUDE.closing = True
                 DISPLAY.show("idle")
                 chime("done")
+                CLAUDE.stop()
                 audio.queue.clear(); wake.reset()
                 continue
             if S["wakeChime"]:
