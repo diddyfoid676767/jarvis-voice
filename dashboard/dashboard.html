@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bedroom TV dashboard</title>
+<meta name="claude:search" content="A dark full-screen bedroom TV dashboard with a large clock, date, live weather and a four-day forecast, a Today timetable panel and a daily overview with wake-up and wind-down times. Similar to a smart display or smart mirror home screen.">
+<style>
+  :root { color-scheme:dark; --bg:#0b0e14; --card:#141a24; --tile:#1b2331; --line:#222b3a; --text:#f2f4f8; --dim:#8b95a7; --accent:#ffb454; --blue:#6cb6ff; }
+  * { box-sizing:border-box; margin:0; min-width:0; }
+  html,body { height:100%; background:var(--bg); color:var(--text); font-family:"Segoe UI",system-ui,sans-serif; overflow:hidden; cursor:none; }
+  .grid { height:100vh; display:grid; gap:2vh 2vw; padding:3vh 2.5vw; transition:opacity 3s;
+          grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); grid-template-rows:auto 1fr 1fr;
+          grid-template-areas:"clock weather" "today weather" "today overview"; }
+  body.night .grid { opacity:var(--night, .45); }
+  .card { background:var(--card); border-radius:2vh; padding:3vh 2vw; overflow:hidden; }
+  .label { font-size:2.2vh; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin-bottom:1.5vh; }
+  #clock-card { grid-area:clock; }
+  #time { font-size:18vh; font-weight:200; line-height:1; font-variant-numeric:tabular-nums; }
+  #time small { font-size:6vh; color:var(--dim); margin-left:1vw; }
+  #date { font-size:4.5vh; color:var(--accent); margin-top:1vh; }
+  #weather-card { grid-area:weather; }
+  #wnow { display:flex; align-items:center; gap:2vw; }
+  #wicon { font-size:14vh; line-height:1; }
+  #wtemp { font-size:15vh; font-weight:200; line-height:1; }
+  #wdesc { font-size:4vh; } #wfeel { font-size:2.8vh; color:var(--dim); margin-top:.5vh; }
+  #forecast { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1vw; margin-top:3vh; }
+  .day { background:var(--tile); border-radius:1.5vh; padding:2vh 1vw; text-align:center; }
+  .day .d { font-size:2.8vh; color:var(--dim); } .day .i { font-size:6vh; margin:.5vh 0; }
+  .day .t { font-size:3.2vh; } .day .t span { color:var(--dim); } .day .r { font-size:2.4vh; color:var(--blue); margin-top:.5vh; }
+  #today-card { grid-area:today; display:flex; flex-direction:column; }
+  #timetable { flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center;
+               border:.4vh dashed #2c3648; border-radius:1.5vh; color:var(--dim); font-size:3.4vh; padding:2vh; }
+  #timetable small { font-size:2.4vh; margin-top:1vh; }
+  #timetable.full { border-color:transparent; align-items:stretch; justify-content:flex-start; color:var(--text); }
+  .lesson { display:flex; gap:2vw; font-size:4vh; padding:1vh 0; text-align:left; border-top:1px solid var(--line); }
+  .lesson:first-child { border-top:0; }
+  .lesson .when { color:var(--dim); width:14vw; flex:none; }
+  .lesson.done { opacity:.4; }
+  .lesson.now { color:var(--accent); font-weight:600; } .lesson.now .when { color:var(--accent); }
+  .dayhead { font-size:2.2vh; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin:1.4vh 0 .2vh; text-align:left; }
+  .lesson.small { font-size:2.8vh; padding:.5vh 0; }
+  .lesson.small .when { width:11vw; }
+  #overview-card { grid-area:overview; }
+  #greeting { font-size:5vh; margin-bottom:2vh; }
+  .row { display:flex; justify-content:space-between; gap:1vw; font-size:3.6vh; padding:1vh 0; border-top:1px solid var(--line); }
+  .row b { color:var(--accent); font-weight:500; } .row em { color:var(--dim); font-style:normal; font-size:2.8vh; margin-left:1vw; }
+  .watch { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1vw; margin-top:1.5vh; }
+  .watch div { background:var(--tile); border-radius:1.5vh; padding:1.5vh 1vw; text-align:center; font-size:2.4vh; color:var(--dim); }
+  .watch b { display:block; font-size:4vh; color:var(--text); font-weight:400; }
+  #status { position:fixed; right:1vw; bottom:.5vh; font-size:1.6vh; color:#4a5568; }
+  /* gentle motion; the slow drift also protects the TV from screen burn-in */
+  body { background:linear-gradient(135deg,#0b0e14,#101827,#0b0e14); background-size:300% 300%; animation:drift 90s ease-in-out infinite; }
+  @keyframes drift { 0%,100%{background-position:0% 50%} 50%{background-position:100% 50%} }
+  .card, .day { animation:rise .9s ease-out both; }
+  #weather-card{animation-delay:.15s} #today-card{animation-delay:.3s} #overview-card{animation-delay:.45s}
+  .day:nth-child(2){animation-delay:.1s} .day:nth-child(3){animation-delay:.2s} .day:nth-child(4){animation-delay:.3s}
+  @keyframes rise { from{opacity:0;transform:translateY(3vh)} to{opacity:1;transform:none} }
+  #wicon { animation:float 6s ease-in-out infinite; } @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-1.2vh)} }
+  .colon { animation:blink 2s steps(1) infinite; } @keyframes blink { 50%{opacity:.25} }
+  .grid { animation:nudge 600s ease-in-out infinite alternate; } @keyframes nudge { from{transform:translate(0,0)} to{transform:translate(.6vw,.6vh)} }
+  /* Jarvis: listening pill, answer card, timer chips */
+  #pill { position:fixed; top:3vh; left:50%; transform:translate(-50%,-12vh); transition:transform .5s; z-index:3;
+          background:#1d2738; border:.3vh solid var(--blue); border-radius:5vh; padding:1.2vh 3vw; font-size:3vh; color:var(--blue);
+          box-shadow:0 0 4vh #6cb6ff66; animation:glow 1.6s ease-in-out infinite; }
+  #pill.on { transform:translate(-50%,0); }
+  @keyframes glow { 50% { box-shadow:0 0 1.5vh #6cb6ff33; } }
+  #answer { position:fixed; inset:0; display:grid; place-items:center; background:#05070bcc; opacity:0; pointer-events:none; transition:opacity .6s; z-index:2; }
+  #answer.on { opacity:1; }
+  #answer > div { width:min(70vw,120vh); background:var(--card); border-radius:3vh; padding:5vh 4vw; border:.3vh solid #2c3648; transform:scale(.96); transition:transform .6s; }
+  #answer.on > div { transform:none; }
+  #a-heard { font-size:2.6vh; color:var(--dim); margin-bottom:2vh; }
+  #a-head { display:flex; align-items:center; gap:2vw; font-size:6vh; color:var(--accent); margin-bottom:2vh; }
+  #a-text { font-size:4.6vh; line-height:1.35; white-space:pre-line; }
+  #timers { position:fixed; left:2.5vw; bottom:1.5vh; display:flex; gap:1vw; z-index:4; }
+  .timer { background:var(--tile); border:.3vh solid var(--accent); border-radius:3vh; padding:.8vh 1.6vw; font-size:2.8vh; font-variant-numeric:tabular-nums; }
+  .timer b { color:var(--accent); font-weight:500; margin-left:.8vw; }
+  .timer.ring { animation:glow 1s infinite; background:#3a2a12; }
+  @media (prefers-reduced-motion:reduce){ *{animation:none!important} }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="card" id="clock-card"><div id="time"></div><div id="date"></div></div>
+
+  <div class="card" id="weather-card">
+    <div class="label" id="wplace">Weather</div>
+    <div id="wnow"><div id="wicon">…</div><div><div id="wtemp">--°</div><div id="wdesc">Loading…</div><div id="wfeel"></div></div></div>
+    <div id="forecast"></div>
+  </div>
+
+  <div class="card" id="today-card">
+    <div class="label">Today</div>
+    <div id="timetable">Timetable coming soon<small>Classes will show here once the school schedule is added</small></div>
+  </div>
+
+  <div class="card" id="overview-card">
+    <div class="label">Daily overview</div>
+    <div id="greeting"></div>
+    <div class="row"><span>Wake-up</span><span><b id="wake"></b><em id="wake-in"></em></span></div>
+    <div class="row"><span>Wind-down</span><span><b id="wind"></b><em id="wind-in"></em></span></div>
+    <div class="watch" title="Garmin"><div>Steps<b id="steps">--</b></div><div>Sleep<b id="sleep">--</b></div><div>Heart rate<b id="hr">--</b></div></div>
+  </div>
+</div>
+<div id="status"></div>
+<div id="pill"></div>
+<div id="answer"><div><div id="a-heard"></div><div id="a-head"><span id="a-icon"></span><span id="a-title"></span></div><div id="a-text"></div></div></div>
+<div id="timers"></div>
+
+<script>
+{
+// ================= SETTINGS: edit these =================
+// Never put passwords, API keys or secret links in this file.
+const CONFIG = {
+  placeName: "Yarraville",
+  latitude: -37.815, longitude: 144.889,   // find yours at open-meteo.com
+  timezone: "Australia/Melbourne",
+  name: "Eli",
+  wakeUp: "07:00",          // 24-hour time
+  windDown: "21:30",
+  nightDim: 0.45,           // screen brightness between wind-down and wake-up (1 = no dimming)
+  weatherRefreshMinutes: 15,
+  reloadAt: "03:00",        // reloads the whole page once a day
+
+  // TIMETABLE (empty for now = "coming soon" placeholder).
+  // days: 1 = Monday ... 5 = Friday. Example:
+  //   { start:"08:45", end:"09:35", title:"Maths", room:"B12", days:[1,3,5] },
+  timetable: [
+  ],
+
+  // WATCH: the little Garmin helper running on this laptop (see WATCH-SETUP.txt).
+  // Leave as is. If the helper isn't running, the watch tiles just show "--".
+  // The Garmin key lives in the helper's own file, never here.
+  helperUrl: "http://localhost:8765",
+
+  // CALENDAR: your Google Calendar secret link is NOT here. It lives in C:\Dashboard\calendar-link.txt
+  // on the laptop (run SET-CALENDAR.cmd). The helper fetches it and the page shows the events.
+  calendarDaysAhead: 3,      // how many days after today to list under "Coming up"
+  calendarRefreshMinutes: 10
+};
+// ========================================================
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const WMO = c => c===0?["☀️","Clear"]:c<=2?["🌤️","Mostly clear"]:c===3?["☁️","Cloudy"]:c<=48?["🌫️","Foggy"]:c<=57?["🌦️","Drizzle"]:
+  c<=67?["🌧️","Rain"]:c<=77?["🌨️","Snow"]:c<=82?["🌧️","Showers"]:c<=86?["🌨️","Snow showers"]:["⛈️","Thunderstorms"];
+const fmt12 = hhmm => { const [h,m]=hhmm.split(":").map(Number); return ((h+11)%12+1)+":"+String(m).padStart(2,"0")+(h<12?" am":" pm"); };
+const toMin = hhmm => { const [h,m]=hhmm.split(":").map(Number); return h*60+m; };
+const tz = {timeZone:CONFIG.timezone};
+const nowHM = () => new Date().toLocaleTimeString("en-GB",{...tz,hour:"2-digit",minute:"2-digit",hour12:false});
+const until = (target, cur) => { let d = target - cur; if (d <= 0) d += 1440; const h = Math.floor(d/60), m = d%60; return "in " + (h ? h+"h " : "") + m + "m"; };
+
+function tick() {
+  const now = new Date();
+  const t = now.toLocaleTimeString("en-AU",{...tz,hour:"numeric",minute:"2-digit",hour12:true});
+  const [hm,ap] = t.split(/\s+/);
+  $("time").innerHTML = hm.replace(":",'<span class="colon">:</span>') + "<small>" + (ap||"").replace(/\./g,"").toLowerCase() + "</small>";
+  $("date").textContent = now.toLocaleDateString("en-AU",{...tz,weekday:"long",day:"numeric",month:"long"});
+
+  const hmNow = nowHM(), cur = toMin(hmNow), h = Math.floor(cur/60);
+  $("greeting").textContent = (h<5?"Good night":h<12?"Good morning":h<18?"Good afternoon":"Good evening")+", "+CONFIG.name;
+  $("wake").textContent = fmt12(CONFIG.wakeUp); $("wind").textContent = fmt12(CONFIG.windDown);
+  const wake = toMin(CONFIG.wakeUp), wind = toMin(CONFIG.windDown);
+  const night = wind > wake ? (cur >= wind || cur < wake) : (cur >= wind && cur < wake);
+  $("wake-in").textContent = until(wake, cur);
+  $("wind-in").textContent = night ? "time to wind down" : until(wind, cur);
+  document.body.classList.toggle("night", night && CONFIG.nightDim < 1);
+  document.documentElement.style.setProperty("--night", CONFIG.nightDim);
+
+  highlightLesson(hmNow);
+  if (hmNow === CONFIG.reloadAt && now.getSeconds() < 2 && performance.now() > 120000) location.reload();
+}
+
+// ---- Weather (Open-Meteo, free, no key) ----
+let haveWeather = false;
+async function loadWeather() {
+  try {
+    const u = "https://api.open-meteo.com/v1/forecast?latitude="+CONFIG.latitude+"&longitude="+CONFIG.longitude+
+      "&current=temperature_2m,apparent_temperature,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"+
+      "&timezone="+encodeURIComponent(CONFIG.timezone)+"&forecast_days=5";
+    const r = await fetch(u); if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    const days = d.daily.time.slice(1,5).map((day,i)=>[
+      new Date(day+"T12:00:00").toLocaleDateString("en-AU",{weekday:"short"}), WMO(d.daily.weather_code[i+1])[0],
+      d.daily.temperature_2m_max[i+1], d.daily.temperature_2m_min[i+1], d.daily.precipitation_probability_max[i+1] ?? 0]);
+    showWeather(CONFIG.placeName, d.current.weather_code, d.current.temperature_2m, d.current.apparent_temperature, days);
+    haveWeather = true;
+    $("status").textContent = "Weather updated " + new Date().toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit"});
+    setTimeout(loadWeather, CONFIG.weatherRefreshMinutes*60000);
+  } catch (e) {
+    if (!haveWeather && location.protocol !== "file:") {
+      // Preview only: this hosted preview can't reach the internet, so show sample weather.
+      showWeather(CONFIG.placeName+" (sample)", 2, 24, 23, [["Wed","☀️",29,16,5],["Thu","🌧️",21,14,70],["Fri","⛅",23,13,20],["Sat","☀️",27,15,0]]);
+      $("status").textContent = "Preview with sample weather";
+      return;
+    }
+    $("status").textContent = haveWeather ? "Weather offline, showing last update" : "Weather offline, retrying…";
+    if (!haveWeather) $("wdesc").textContent = "Can't reach weather";
+    setTimeout(loadWeather, 2*60000); // try again in 2 minutes
+  }
+}
+function showWeather(place, code, temp, feels, days) {
+  const [ic,desc] = WMO(code);
+  $("wplace").textContent = "Weather · " + place;
+  $("wicon").textContent = ic; $("wtemp").textContent = Math.round(temp)+"°";
+  $("wdesc").textContent = desc; $("wfeel").textContent = "Feels like "+Math.round(feels)+"°";
+  $("forecast").innerHTML = days.map(([n,i,hi,lo,rain]) =>
+    `<div class="day"><div class="d">${esc(n)}</div><div class="i">${i}</div>
+     <div class="t">${Math.round(hi)}° <span>${Math.round(lo)}°</span></div><div class="r">💧 ${Math.round(rain)}%</div></div>`).join("");
+}
+
+// BEGIN CAL
+// ---- Calendar (iCal) reader: handles repeating events, time zones and all-day events ----
+function icsUnfold(t) { return t.replace(/\r?\n[ \t]/g, "").split(/\r?\n/); }
+function icsUnescape(v) { return (v||"").replace(/\\n/gi, " ").replace(/\\([,;\\])/g, "$1").trim(); }
+function parseIcs(text) {
+  const out = []; let ev = null;
+  for (const line of icsUnfold(text)) {
+    if (line === "BEGIN:VEVENT") { ev = {x: []}; continue; }
+    if (line === "END:VEVENT") { if (ev) out.push(ev); ev = null; continue; }
+    if (!ev) continue;
+    const i = line.indexOf(":"); if (i < 0) continue;
+    const [name, ...ps] = line.slice(0, i).split(";"), val = line.slice(i+1);
+    const params = {}; ps.forEach(p => { const [k,v] = p.split("="); params[k.toUpperCase()] = v; });
+    const key = name.toUpperCase();
+    if (key === "EXDATE") ev.x.push({v: val.split(","), p: params});
+    else if (!(key in ev)) ev[key] = {v: val, p: params};
+  }
+  return out;
+}
+function tzOffsetMs(epoch, tz) {
+  const f = new Intl.DateTimeFormat("en-US", {timeZone: tz, hourCycle: "h23", year:"numeric", month:"numeric", day:"numeric", hour:"numeric", minute:"numeric", second:"numeric"});
+  const p = {}; f.formatToParts(new Date(epoch)).forEach(x => p[x.type] = +x.value);
+  return Date.UTC(p.year, p.month-1, p.day, p.hour, p.minute, p.second) - Math.floor(epoch/1000)*1000;
+}
+function wallToEpoch(y, mo, d, h, mi, tz) {            // wall-clock time in tz -> real moment
+  const guess = Date.UTC(y, mo-1, d, h, mi);
+  let e = guess - tzOffsetMs(guess, tz);
+  e = guess - tzOffsetMs(e, tz);
+  return e;
+}
+function icsWhen(v, p, tz) {                            // -> {date:[y,m,d], h, mi, allDay, epoch}
+  const m = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?$/.exec(v.trim()); if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  if (m[4] === undefined) return {date:[y,mo,d], allDay:true, epoch: Date.UTC(y, mo-1, d)};
+  const h = +m[4], mi = +m[5];
+  if (m[7]) { const e = Date.UTC(y, mo-1, d, h, mi); return {date:[y,mo,d], h, mi, epoch:e, utc:true}; }
+  let zone = tz; if (p && p.TZID) { try { new Intl.DateTimeFormat("en", {timeZone:p.TZID}); zone = p.TZID; } catch(e) {} }
+  return {date:[y,mo,d], h, mi, zone, epoch: wallToEpoch(y, mo, d, h, mi, zone)};
+}
+const DOW = ["SU","MO","TU","WE","TH","FR","SA"];
+function parseRrule(s) { const r = {}; s.split(";").forEach(kv => { const [k,v] = kv.split("="); r[k] = v; }); return r; }
+// All occurrences (start epoch) of one event that could touch [winStart, winEnd)
+function occurrences(ev, tz, winStart, winEnd) {
+  const s = icsWhen(ev.DTSTART.v, ev.DTSTART.p, tz); if (!s) return [];
+  let dur;
+  if (ev.DTEND) { const e = icsWhen(ev.DTEND.v, ev.DTEND.p, tz); dur = e ? e.epoch - s.epoch : 0; }
+  else if (ev.DURATION) { const m = /P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(ev.DURATION.v); dur = (((+m[1]||0)*7 + (+m[2]||0))*86400 + (+m[3]||0)*3600 + (+m[4]||0)*60) * 1000; }
+  else dur = s.allDay ? 86400000 : 0;
+  if (dur < 0) dur = 0;
+  const mk = epoch => ({start: epoch, end: epoch + dur, allDay: !!s.allDay, zone: s.zone || tz});
+  if (!ev.RRULE) return [mk(s.epoch)].filter(o => o.end > winStart && o.start < winEnd || (o.start === o.end && o.start >= winStart && o.start < winEnd));
+  const r = parseRrule(ev.RRULE.v), interval = +r.INTERVAL || 1, freq = r.FREQ;
+  const until = r.UNTIL ? icsWhen(r.UNTIL, {}, tz) : null, maxCount = r.COUNT ? +r.COUNT : Infinity;
+  const ex = new Set(); ev.x.forEach(x => x.v.forEach(v => { const w = icsWhen(v, x.p, tz); if (w) ex.add(s.allDay ? w.date.join("-") : w.epoch); }));
+  const byday = (r.BYDAY || "").split(",").filter(Boolean).map(b => { const m = /^([+-]?\d+)?(\w\w)$/.exec(b); return {n: m[1] ? +m[1] : 0, d: DOW.indexOf(m[2])}; });
+  const bymd = (r.BYMONTHDAY || "").split(",").filter(Boolean).map(Number);
+  const out = []; let count = 0;
+  const [sy, sm, sd] = s.date, startDay = Date.UTC(sy, sm-1, sd);
+  const lastDay = Math.ceil(winEnd / 86400000) + 1;
+  for (let dayMs = startDay; dayMs / 86400000 <= lastDay && count < maxCount; dayMs += 86400000) {
+    const dt = new Date(dayMs), y = dt.getUTCFullYear(), mo = dt.getUTCMonth()+1, d = dt.getUTCDate(), wd = dt.getUTCDay();
+    const days = Math.round((dayMs - startDay) / 86400000);
+    let hit = false;
+    if (freq === "DAILY") hit = days % interval === 0;
+    else if (freq === "WEEKLY") {
+      const wk = Math.floor((days + ((new Date(startDay).getUTCDay() + 6) % 7)) / 7);   // weeks counted from Monday
+      hit = wk % interval === 0 && (byday.length ? byday.some(b => b.d === wd) : wd === new Date(startDay).getUTCDay());
+    } else if (freq === "MONTHLY" || freq === "YEARLY") {
+      const months = (y - sy) * 12 + (mo - sm);
+      if (freq === "MONTHLY" ? months % interval === 0 : ((y - sy) % interval === 0 && mo === (r.BYMONTH ? +r.BYMONTH : sm))) {
+        if (byday.length) hit = byday.some(b => b.d === wd && (b.n === 0 || (b.n > 0 ? Math.ceil(d/7) === b.n : Math.ceil((new Date(Date.UTC(y, mo, 0)).getUTCDate() - d + 1)/7) === -b.n)));
+        else hit = d === (bymd.length ? bymd[0] : sd) || (bymd.includes(d));
+        if (!byday.length && bymd.length) hit = bymd.includes(d);
+      }
+    }
+    if (!hit) continue;
+    const epoch = s.allDay ? Date.UTC(y, mo-1, d) : (s.utc ? Date.UTC(y, mo-1, d, s.h, s.mi) : wallToEpoch(y, mo, d, s.h, s.mi, s.zone || tz));
+    if (until && epoch > until.epoch + 86400000) break;
+    count++;
+    if (ex.has(s.allDay ? [y,mo,d].join("-") : epoch)) continue;
+    const o = mk(epoch); if (o.end > winStart && o.start < winEnd) out.push(o);
+  }
+  return out;
+}
+// Events on one calendar day (dateStr "YYYY-MM-DD" in tz) -> [{start:"HH:MM", end:"HH:MM", title, room, allDay}]
+function calEventsForDay(text, dateStr, tz) {
+  const [y, mo, d] = dateStr.split("-").map(Number);
+  const winStart = wallToEpoch(y, mo, d, 0, 0, tz), winEnd = wallToEpoch(y, mo, d+1, 0, 0, tz);
+  const evs = parseIcs(text), overridden = new Set();
+  evs.forEach(e => { if (e["RECURRENCE-ID"] && e.UID) { const w = icsWhen(e["RECURRENCE-ID"].v, e["RECURRENCE-ID"].p, tz); if (w) overridden.add(e.UID.v + "|" + (w.allDay ? w.date.join("-") : w.epoch)); } });
+  const hm = (ep) => new Date(ep + tzOffsetMs(ep, tz)).toISOString().slice(11, 16);
+  const res = [];
+  for (const e of evs) {
+    if (!e.DTSTART || (e.STATUS && /CANCEL/i.test(e.STATUS.v))) continue;
+    let occ;
+    try { occ = occurrences(e, tz, winStart, winEnd); } catch (x) { continue; }
+    for (const o of occ) {
+      if (!e["RECURRENCE-ID"] && e.RRULE && e.UID) {
+        const key = e.UID.v + "|" + (o.allDay ? new Date(o.start).toISOString().slice(0,10).replace(/-0?/g, (m,i)=>"-").replace(/-0/g,"-") : o.start);
+        if (overridden.has(key.replace(/\|(\d+)-0*(\d+)-0*(\d+)$/, "|$1-$2-$3"))) continue;
+      }
+      let start, end;
+      if (o.allDay) {
+        const sd = new Date(o.start), ed = new Date(o.end);
+        const first = Date.UTC(y, mo-1, d);
+        if (!(sd.getTime() <= first && ed.getTime() > first)) continue;
+        res.push({allDay: true, start: "00:00", end: "23:59", title: icsUnescape(e.SUMMARY && e.SUMMARY.v), room: ""}); continue;
+      }
+      start = o.start < winStart ? "00:00" : hm(o.start);
+      end = o.end >= winEnd ? "23:59" : hm(o.end);
+      res.push({start, end, title: icsUnescape(e.SUMMARY && e.SUMMARY.v), room: icsUnescape(e.LOCATION && e.LOCATION.v).split(",")[0]});
+    }
+  }
+  return res.sort((a, b) => (b.allDay - a.allDay) || a.start.localeCompare(b.start));
+}
+// END CAL
+
+// ---- Today panel: timetable (CONFIG) + calendar events ----
+let calIcs = "", calState = "none", shownKey = "";   // calState: none | ok | off
+const dayStr = off => { const d = new Date(Date.now() + off*86400000); return d.toLocaleDateString("en-CA", tz); }; // YYYY-MM-DD
+function calendarDay(off) {
+  const ds = dayStr(off); let ev = [];
+  if (calIcs) { try { ev = calEventsForDay(calIcs, ds, CONFIG.timezone); } catch (e) {} }
+  const dow = new Date(ds + "T12:00:00").getDay();
+  const tt = CONFIG.timetable.filter(l => !l.days || l.days.includes(dow)).map(l => ({start:l.start, end:l.end, title:l.title, room:l.room||""}));
+  return ev.concat(tt).sort((a,b) => (b.allDay?1:0)-(a.allDay?1:0) || a.start.localeCompare(b.start));
+}
+function lessonHtml(l, live, small) {
+  return `<div class="lesson${small?" small":""}"${live && !l.allDay ? ` data-s="${esc(l.start)}" data-e="${esc(l.end)}"` : ""}>
+    <span class="when">${l.allDay ? "All day" : esc(fmt12(l.start))}</span><span>${esc(l.title)}${l.room ? " · "+esc(l.room) : ""}</span></div>`;
+}
+function renderTimetable(force) {
+  const key = dayStr(0) + "|" + calState + "|" + calIcs.length;
+  if (!force && key === shownKey) return; shownKey = key;
+  const box = $("timetable");
+  if (!CONFIG.timetable.length && calState !== "ok") {
+    box.className = ""; box.innerHTML = calState === "off" ? "Calendar not connected<small>Run SET-CALENDAR.cmd on this laptop</small>" : "Loading your calendar…"; return;
+  }
+  const today = calendarDay(0);
+  let html = today.length ? today.map(l => lessonHtml(l, true)).join("") : "Nothing on today 🎉";
+  const names = ["Tomorrow"];
+  let more = "";
+  for (let i = 1; i <= CONFIG.calendarDaysAhead; i++) {
+    const ev = calendarDay(i); if (!ev.length) continue;
+    const name = i === 1 ? "Tomorrow" : new Date(dayStr(i)+"T12:00:00").toLocaleDateString("en-AU",{weekday:"long"});
+    more += `<div class="dayhead">${esc(name)}</div>` + ev.slice(0,3).map(l => lessonHtml(l, false, true)).join("");
+  }
+  box.className = "full";
+  box.innerHTML = html + (more ? `<div class="dayhead" style="margin-top:2vh">Coming up</div>` + more : "");
+}
+function highlightLesson(n) {
+  renderTimetable();
+  document.querySelectorAll(".lesson[data-s]").forEach(el => {
+    el.classList.toggle("now", n >= el.dataset.s && n < el.dataset.e);
+    el.classList.toggle("done", n >= el.dataset.e);
+  });
+}
+async function loadCalendar() {
+  let next = CONFIG.calendarRefreshMinutes * 60000;
+  try {
+    const d = await (await fetch(CONFIG.helperUrl + "/calendar", {cache:"no-store"})).json();
+    if (d.ics) { calIcs = d.ics; calState = "ok"; }
+    else if (d.error === "no-link") calState = "off";
+    else if (!calIcs) { calState = "off"; next = 2*60000; }
+  } catch (e) {
+    if (location.protocol !== "file:") { // hosted preview only: sample events
+      const d = new Date(Date.now()+86400000*2).toLocaleDateString("en-CA", tz).replace(/-/g,"");
+      const t = new Date().toLocaleDateString("en-CA", tz).replace(/-/g,"");
+      calIcs = "BEGIN:VEVENT\nDTSTART;TZID=Australia/Melbourne:"+t+"T150000\nDTEND;TZID=Australia/Melbourne:"+t+"T160000\nSUMMARY:Chemistry (sample)\nEND:VEVENT\n"+
+               "BEGIN:VEVENT\nDTSTART;TZID=Australia/Melbourne:"+t+"T183000\nDTEND;TZID=Australia/Melbourne:"+t+"T193000\nSUMMARY:Study (sample)\nEND:VEVENT\n"+
+               "BEGIN:VEVENT\nDTSTART;TZID=Australia/Melbourne:"+d+"T090000\nDTEND;TZID=Australia/Melbourne:"+d+"T100000\nSUMMARY:Maths (sample)\nLOCATION:B12\nEND:VEVENT\n";
+      calState = "ok";
+    } else if (!calIcs) { calState = "off"; next = 2*60000; }
+  }
+  renderTimetable(true);
+  setTimeout(loadCalendar, next);
+}
+
+// ---- Watch data from the local helper (not set up yet) ----
+async function loadHealth() {
+  if (!CONFIG.helperUrl) return;
+  try {
+    const d = await (await fetch(CONFIG.helperUrl + "/health", {cache:"no-store"})).json(); // { steps, sleepMinutes, restingHr }
+    if (d.steps != null) $("steps").textContent = Number(d.steps).toLocaleString("en-AU");
+    if (d.sleepMinutes != null) $("sleep").textContent = Math.floor(d.sleepMinutes/60)+"h "+(d.sleepMinutes%60)+"m";
+    if (d.restingHr != null) $("hr").textContent = Math.round(d.restingHr)+" bpm";
+  } catch (e) { /* helper not running; keep dashes */ }
+}
+
+
+// ---- Jarvis: shows what the voice assistant sends to the helper ----
+let jId = -1, jTimers = [], hideAt = 0, demoDone = false;
+function showJarvis(m) {
+  const st = m.state || "idle";
+  $("pill").textContent = st === "thinking" ? "Thinking…" : "Listening…";
+  $("pill").classList.toggle("on", st === "listening" || st === "thinking");
+  if (st === "answer") {
+    $("a-heard").textContent = m.heard ? "“" + m.heard + "”" : "";
+    $("a-icon").textContent = m.icon || ""; $("a-title").textContent = m.title || "";
+    $("a-text").textContent = m.text || "";
+    $("answer").classList.add("on");
+    hideAt = Date.now() + (Number(m.showSeconds) || 12) * 1000;
+  } else if (st === "idle") { $("answer").classList.remove("on"); }
+}
+function renderTimers() {
+  if (hideAt && Date.now() > hideAt) { $("answer").classList.remove("on"); hideAt = 0; }
+  const now = Date.now();
+  $("timers").innerHTML = jTimers.map(t => {
+    const left = Math.round((Date.parse(t.endsAt) - now) / 1000);
+    if (isNaN(left) || left < -60) return "";               // finished a minute ago: drop it
+    const s = Math.max(0, left), h = Math.floor(s/3600), m = Math.floor(s%3600/60), sec = String(s%60).padStart(2,"0");
+    return `<div class="timer${left <= 0 ? " ring" : ""}">⏱ ${esc(t.label || "Timer")}<b>${left <= 0 ? "Done!" : (h ? h+":"+String(m).padStart(2,"0") : m)+":"+sec}</b></div>`;
+  }).join("");
+}
+async function pollJarvis() {
+  try {
+    const m = await (await fetch(CONFIG.helperUrl + "/jarvis", {cache:"no-store"})).json();
+    jTimers = Array.isArray(m.timers) ? m.timers : (m.timers ? [m.timers] : []);
+    if (m.id !== jId) { jId = m.id; showJarvis(m); }
+  } catch (e) {
+    if (location.protocol !== "file:" && !demoDone) { // hosted preview only: show what a Jarvis answer looks like
+      demoDone = true;
+      setTimeout(() => showJarvis({state:"listening"}), 2500);
+      setTimeout(() => showJarvis({state:"thinking"}), 4500);
+      setTimeout(() => { showJarvis({state:"answer", heard:"hey jarvis, what's the weather tomorrow", icon:"🌧️", title:"Tomorrow (sample)",
+        text:"Showers, 21° top and 14° low.\n70% chance of rain, so take a jacket.", showSeconds:10});
+        jTimers = [{label:"Pasta", endsAt:new Date(Date.now()+9*60000).toISOString()}]; }, 6000);
+    }
+  }
+}
+
+tick(); setInterval(tick, 1000);
+pollJarvis(); setInterval(pollJarvis, 1000); setInterval(renderTimers, 500);
+loadWeather();
+loadCalendar();
+loadHealth(); setInterval(loadHealth, 10*60000);
+}
+</script>
+</body>
+</html>

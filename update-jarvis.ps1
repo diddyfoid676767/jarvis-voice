@@ -29,6 +29,35 @@ function Ensure-NotesShortcut {
     }
   } catch {}
 }
+
+# Keeps the dashboard page and watch/calendar helper up to date too (C:\Dashboard). Never touches
+# your private files (calendar-link.txt, garmin-key.txt). Runs every time, even when Jarvis itself is current.
+function Sync-Dashboard($hdr, $base) {
+  try {
+    $dd = "C:\Dashboard"; if (-not (Test-Path $dd)) { return }
+    $dfiles = "dashboard.html", "garmin-helper.ps1", "start-garmin-helper.cmd", "set-calendar.ps1", "SET-CALENDAR.cmd"
+    $t = Join-Path $env:TEMP ("dash-update-" + [guid]::NewGuid()); New-Item -ItemType Directory -Path $t | Out-Null
+    foreach ($f in $dfiles) { Invoke-WebRequest -UseBasicParsing -Headers $hdr -Uri ($base + "dashboard/" + $f + "?t=" + [guid]::NewGuid()) -OutFile (Join-Path $t $f) -TimeoutSec 60 }
+    $helperChanged = $false; $changed = @()
+    foreach ($f in $dfiles) {
+      $dst = Join-Path $dd $f
+      if ((-not (Test-Path $dst)) -or ((Get-FileHash $dst).Hash -ne (Get-FileHash (Join-Path $t $f)).Hash)) {
+        Copy-Item (Join-Path $t $f) $dst -Force; $changed += $f
+        if ($f -eq "garmin-helper.ps1") { $helperChanged = $true }
+      }
+    }
+    Remove-Item $t -Recurse -Force -ErrorAction SilentlyContinue
+    if ($changed.Count) {
+      Log ("Dashboard files updated: " + ($changed -join ", "))
+      Get-ChildItem $dd | Unblock-File
+      if ($helperChanged) {
+        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*garmin-helper.ps1*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+        Start-Sleep -Seconds 1
+        Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$dd\garmin-helper.ps1`""
+      }
+    }
+  } catch { Log "Dashboard update skipped: $($_.Exception.Message)" }
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 try {
   # Ask GitHub for the newest commit (more reliable than a cached file), with caching switched off.
@@ -46,6 +75,7 @@ try {
   $localFile = Join-Path $Dest "VERSION"
   $local = if (Test-Path $localFile) { (Get-Content $localFile -Raw).Trim() } else { "" }
   Ensure-NotesShortcut
+  Sync-Dashboard $hdr $Base
   if ($remote -eq $local) { Log "Already up to date ($local)"; Tell "Jarvis is already up to date ($local)."; exit 0 }
   Log "Updating $local -> $remote"
   $tmp = Join-Path $env:TEMP ("jarvis-update-" + [guid]::NewGuid())
