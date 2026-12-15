@@ -40,6 +40,9 @@ DEFAULTS = {
     "morningHello": True,
     "autoDeleteChats": False,     # delete the chat Jarvis opened when it closes (best effort, off by default)
     "persona": "",                # typed intro message; not needed when the project has instructions
+    "claudeIdleSeconds": 15,      # the chat ends by itself after this much quiet (nobody talking)
+    "claudeGraceSeconds": 25,     # but never in the first moments after it opens
+    "chimeVolume": 0.25,          # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
     "claudeVoice": True,          # hand bigger questions to Claude's voice mode (no API key needed)
     "claudeUrl": "https://claude.ai/code/project/chan_01N9vQHVVy7ZkhkhajbsX3V1",
@@ -177,14 +180,49 @@ class Voice:
 VOICE = Voice()
 
 
+_CHIMES = {}
+
+
+def _make_chime(notes, volume):
+    """Builds a soft, bell-like chime as WAV bytes. notes = [(frequency_hz, start_s, length_s), ...]"""
+    import io, math, struct, wave
+    rate = 22050
+    total = max(st + ln for _, st, ln in notes) + 0.1
+    n = int(rate * total)
+    mix = [0.0] * n
+    for freq, st, ln in notes:
+        i0 = int(st * rate)
+        for i in range(int(ln * rate)):
+            t = i / rate
+            if i0 + i >= n:
+                break
+            env = min(1.0, t / 0.008) * math.exp(-4.5 * t / ln * 1.0)
+            tone = math.sin(2 * math.pi * freq * t) + 0.35 * math.sin(2 * math.pi * freq * 2 * t) + 0.12 * math.sin(2 * math.pi * freq * 3 * t)
+            mix[i0 + i] += env * tone
+    peak = max(1e-9, max(abs(x) for x in mix))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, x / peak * volume)) * 32767)) for x in mix))
+    return buf.getvalue()
+
+
 def chime(kind="wake"):
+    """wake = soft rising two-note chime; done = soft falling chime; alarm = louder, for timers."""
     try:
         import winsound
-        if kind == "wake":
-            winsound.Beep(880, 90); winsound.Beep(1320, 120)
-        elif kind == "alarm":
+        vol = float(S["chimeVolume"])
+        if kind == "alarm":
             for _ in range(3):
                 winsound.Beep(988, 200); winsound.Beep(1319, 300); time.sleep(0.15)
+            return
+        if vol <= 0:
+            return
+        if kind not in _CHIMES:
+            notes = ([(659.3, 0.0, 0.45), (987.8, 0.13, 0.6)] if kind == "wake"
+                     else [(987.8, 0.0, 0.4), (659.3, 0.12, 0.6)])
+            _CHIMES[kind] = _make_chime(notes, vol)
+        winsound.PlaySound(_CHIMES[kind], winsound.SND_MEMORY | winsound.SND_ASYNC)
     except Exception:
         pass
 
@@ -820,6 +858,7 @@ def main():
 
     audio = queue.Queue()
     CHUNK = 1280  # 80 ms at 16 kHz
+    noise_floor, last_sound, seen_open = 200.0, time.time(), 0.0
 
     def on_audio(indata, frames, t, status):
         if not VOICE.speaking.is_set():
@@ -840,8 +879,25 @@ def main():
                 data = audio.get(timeout=5)
             except queue.Empty:
                 data = None
-            if CLAUDE.active and time.time() - CLAUDE.opened_at > 60 * float(S["claudeMaxMinutes"]):
-                CLAUDE.stop(); DISPLAY.show("idle")
+            if CLAUDE.active:
+                now_t = time.time()
+                if data is not None:
+                    level = float(np.sqrt(np.mean(np.frombuffer(data, dtype=np.int16).astype(np.float32) ** 2)))
+                    noise_floor = min(noise_floor * 1.0005 + 0.05, level + 1) if level < noise_floor * 1.5 else noise_floor
+                    if level > max(noise_floor * 3.0, 450.0):
+                        last_sound = now_t
+                if CLAUDE.opened_at != seen_open:
+                    seen_open = CLAUDE.opened_at
+                    last_sound = now_t
+                quiet = now_t - last_sound
+                if (now_t - CLAUDE.opened_at > float(S["claudeGraceSeconds"]) and quiet > float(S["claudeIdleSeconds"])) \
+                        or now_t - CLAUDE.opened_at > 60 * float(S["claudeMaxMinutes"]):
+                    log(f"Chat finished (quiet for {quiet:.0f}s). Closing Claude.")
+                    CLAUDE.stop(); DISPLAY.show("idle"); chime("done")
+                    while not audio.empty():
+                        audio.get_nowait()
+                    wake.reset()
+                    continue
             if data is None or not is_active():
                 continue
             score = wake.predict(np.frombuffer(data, dtype=np.int16))["hey_jarvis"]
