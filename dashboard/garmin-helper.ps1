@@ -94,7 +94,7 @@ function Garmin($path) {
 # Look through Garmin's reply for the first field with one of these names
 function Find($obj, [string[]]$names) {
   if ($null -eq $obj) { return $null }
-  if ($obj -is [array]) { foreach ($i in $obj) { $v = Find $i $names; if ($null -ne $v) { return $v } }; return $null }
+  if ($obj -is [array]) { for ($k = $obj.Count - 1; $k -ge 0; $k--) { $v = Find $obj[$k] $names; if ($null -ne $v) { return $v } }; return $null }   # newest entry first
   if ($obj -is [Management.Automation.PSCustomObject]) {
     foreach ($n in $names) { $p = $obj.PSObject.Properties[$n]; if ($p -and $null -ne $p.Value -and -not ($p.Value -is [Management.Automation.PSCustomObject]) -and -not ($p.Value -is [array])) { return $p.Value } }
     foreach ($p in $obj.PSObject.Properties) { if ($p.Value -is [Management.Automation.PSCustomObject] -or $p.Value -is [array]) { $v = Find $p.Value $names; if ($null -ne $v) { return $v } } }
@@ -105,7 +105,7 @@ function Find($obj, [string[]]$names) {
 # List field names only (no values), to help fix things if Garmin changes names
 function Keys($obj, $prefix = "") {
   $out = @()
-  if ($obj -is [array]) { if ($obj.Count) { $out += Keys $obj[0] "$prefix[]" }; return $out }
+  if ($obj -is [array]) { $out += "$prefix(items: $($obj.Count))"; if ($obj.Count) { $out += Keys $obj[0] "$prefix[]" }; return $out }
   if ($obj -is [Management.Automation.PSCustomObject]) {
     foreach ($p in $obj.PSObject.Properties) {
       $out += "$prefix$($p.Name)"
@@ -118,10 +118,11 @@ function Keys($obj, $prefix = "") {
 function Get-Health {
   if ($script:cache -and ((Get-Date) - $script:cacheAt).TotalMinutes -lt $CacheMin) { return $script:cache }
   $today = Get-Date -Format "yyyy-MM-dd"
+  $from  = (Get-Date).AddDays(-2).ToString("yyyy-MM-dd")   # a few days, so a late watch sync still shows the latest day
   Get-Token | Out-Null   # a rejected key stops here with a clear message
   $problems = @(); $sum = $null; $sleep = $null
-  try { $sum = Garmin "/usersummary-service/v2/dailysummaries?startDate=$today&endDate=$today" } catch { $problems += "steps/heart: $(Explain $_)"; Log "Summary: $(Explain $_)" }
-  try { $sleep = Garmin "/sleep-service/sleep/dailySleepSummariesByDate?startDate=$today&endDate=$today" } catch { $problems += "sleep: $(Explain $_)"; Log "Sleep: $(Explain $_)" }
+  try { $sum = Garmin "/usersummary-service/v2/dailysummaries?startDate=$from&endDate=$today" } catch { $problems += "steps/heart: $(Explain $_)"; Log "Summary: $(Explain $_)" }
+  try { $sleep = Garmin "/sleep-service/sleep/dailySleepSummariesByDate?startDate=$from&endDate=$today" } catch { $problems += "sleep: $(Explain $_)"; Log "Sleep: $(Explain $_)" }
 
   $steps = Find $sum @("totalSteps", "steps", "stepCount")
   $rhr   = Find $sum @("restingHeartRate", "restingHeartRateValue", "restingHR")
