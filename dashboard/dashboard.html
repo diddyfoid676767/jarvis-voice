@@ -511,6 +511,7 @@ function showJarvis(m) {
     $("c-heard").textContent = m.heard ? "“" + m.heard + "”" : "";
     $("c-text").textContent = m.text || ""; fitChatText();
     $("pill").classList.remove("on");
+    $("answer").classList.remove("on"); hideAt = 0;   // no old card on top of the talk screen
     return;
   }
   if (st === "answer") {
