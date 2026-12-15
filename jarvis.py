@@ -1553,11 +1553,86 @@ def close_tv_page():
         pass
 
 
-def play_spotify(query):
-    """Opens the Spotify app on its search page for the query (the app must be installed and signed in)."""
+_MEDIA_KEYS = {"playpause": 0xB3, "next": 0xB0, "prev": 0xB1, "volup": 0xAF, "voldown": 0xAE, "mute": 0xAD}
+
+
+def press_media(key, times=1):
+    """Presses a keyboard media key (works for Spotify, YouTube, any player). No clicks, no permission prompts."""
     try:
+        import ctypes
+        vk = _MEDIA_KEYS[key]
+        for _ in range(times):
+            ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+            ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+            time.sleep(0.05)
+        log(f"Media key: {key} x{times}")
+        return True
+    except Exception as e:
+        log(f"Media key problem: {e!r}")
+        return False
+
+
+_SPOTIFY_TOKEN = [None, 0]
+
+
+def _spotify_token():
+    """Public-catalogue token from a Spotify developer app kept in spotify-keys.json on this laptop only (see SET-SPOTIFY)."""
+    import base64
+    if _SPOTIFY_TOKEN[0] and time.time() < _SPOTIFY_TOKEN[1] - 60:
+        return _SPOTIFY_TOKEN[0]
+    path = os.path.join(HERE, "spotify-keys.json")
+    if not os.path.exists(path):
+        return None
+    k = json.load(open(path))
+    cred = base64.b64encode(f"{k['clientId']}:{k['clientSecret']}".encode()).decode()
+    req = urllib.request.Request("https://accounts.spotify.com/api/token", data=b"grant_type=client_credentials",
+                                 headers={"Authorization": "Basic " + cred, "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        d = json.loads(r.read().decode())
+    _SPOTIFY_TOKEN[0], _SPOTIFY_TOKEN[1] = d["access_token"], time.time() + int(d.get("expires_in", 3600))
+    return _SPOTIFY_TOKEN[0]
+
+
+def _spotify_find(query):
+    """Returns a Spotify URI to play for 'blinding lights', 'drake', 'chill playlist'..., or None."""
+    tok = _spotify_token()
+    if not tok:
+        return None
+    q = re.sub(r"\b(the )?(song|track|music|album|playlist|artist|by)\b", lambda m: m.group(0) if m.group(0) == "by" else "", query).strip() or query
+    want_pl = "playlist" in query
+    types = "playlist" if want_pl else "track,artist"
+    req = urllib.request.Request("https://api.spotify.com/v1/search?" + urllib.parse.urlencode(
+        {"q": q.replace(" by ", " "), "type": types, "limit": 3, "market": "AU"}), headers={"Authorization": "Bearer " + tok})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        d = json.loads(r.read().decode())
+    for p in (d.get("playlists", {}).get("items") or []):
+        if p:
+            return p["uri"]
+    tr = (d.get("tracks", {}).get("items") or [])
+    if tr:
+        return tr[0]["uri"]
+    ar = (d.get("artists", {}).get("items") or [])
+    if ar:
+        return ar[0]["uri"]
+    return None
+
+
+def play_spotify(query):
+    """Plays something on the Spotify app: finds it, opens it with ':play' so it starts by itself (no clicks).
+    Without Spotify keys saved, it opens the search page and then presses the play key."""
+    try:
+        uri = None
+        try:
+            uri = _spotify_find(query)
+        except Exception as e:
+            log(f"Spotify lookup problem ({str(e)[:80]}); falling back to search")
+        if uri:
+            os.startfile(uri + ":play")
+            log(f"Playing {uri} on Spotify")
+            return True
         os.startfile("spotify:search:" + urllib.parse.quote(query))
-        log(f"Opened Spotify search for '{query}'")
+        log(f"Opened Spotify search for '{query}' (no keys saved, so pressing play)")
+        threading.Timer(5.0, press_media, args=("playpause",)).start()
         return True
     except Exception as e:
         log(f"Couldn't open Spotify ({e!r}); trying the web player")
@@ -1567,6 +1642,15 @@ def play_spotify(query):
         except Exception:
             return False
 
+
+MEDIA_RE = [
+    (r"\b(pause|stop|resume|continue|unpause)\s+(?:the\s+)?(?:music|song|track|playlist|spotify|video|playback)\b|\b(?:play|pause)\s+(?:the\s+)?music\s*$", "playpause", 1),
+    (r"\b(?:next|skip)\s+(?:the\s+)?(?:song|track|one)\b|\bskip (?:this|it)\b", "next", 1),
+    (r"\b(?:previous|last|go back a)\s+(?:song|track)\b", "prev", 1),
+    (r"\b(?:turn|put)\s+(?:the\s+)?(?:volume|it|music|sound)\s+up\b|\bvolume up\b|\blouder\b", "volup", 5),
+    (r"\b(?:turn|put)\s+(?:the\s+)?(?:volume|it|music|sound)\s+down\b|\bvolume down\b|\bquieter\b", "voldown", 5),
+    (r"\bmute\b|\bunmute\b", "mute", 1),
+]
 
 
 # ---- laptop control: hands a spoken task to Claude Code on this laptop (signed in locally, no keys anywhere in Jarvis)
@@ -1683,6 +1767,9 @@ def run_voice_command(said):
     if re.search(BACK_RE, t):
         close_tv_page(); DISPLAY.show("idle")
         return "back"
+    for pat, key, n in MEDIA_RE:
+        if re.search(pat, t):
+            return key if press_media(key, n) else None
     m = re.search(SPOTIFY_RE, t)
     if m:
         q = (m.group(1) or m.group(2) or "").strip()
