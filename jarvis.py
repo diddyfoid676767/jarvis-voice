@@ -40,6 +40,7 @@ DEFAULTS = {
     "morningHello": True,
     "autoDeleteChats": False,     # delete the chat Jarvis opened when it closes (best effort, off by default)
     "persona": "",                # typed intro message; not needed when the project has instructions
+    "newThreadEachTime": True,    # start a fresh thread in the project for every voice chat
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
     "claudeIdleSeconds": 15,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
@@ -561,9 +562,10 @@ class ClaudeVoice:
                                 page.goto(S["claudeUrl"])
                                 page.wait_for_load_state("domcontentloaded")
                             self._send_persona(page)
+                            in_thread = S["newThreadEachTime"] and self._new_thread(page)
                             clicked = False
                             for attempt in range(25):
-                                if self._click_voice_button(page, log_labels=(attempt in (3, 15))):
+                                if self._click_voice_button(page, log_labels=(attempt in (3, 15)), prefer_last=in_thread):
                                     clicked = True
                                     break
                                 time.sleep(1)
@@ -642,7 +644,7 @@ class ClaudeVoice:
       return { user: last(me), ai: last(ai), count: ai.length };
     }"""
 
-    PICK_JS = """(patterns) => {
+    PICK_JS = """([patterns, preferLast]) => {
       const vis = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
         return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none'; };
       const btns = [...document.querySelectorAll('button, [role="button"]')].filter(vis);
@@ -652,7 +654,8 @@ class ClaudeVoice:
       let chosen = null;
       for (const pat of patterns) {
         const re = new RegExp(pat[0], 'i'), no = pat[1] ? new RegExp(pat[1], 'i') : null;
-        chosen = btns.find(b => re.test(label(b)) && !(no && no.test(label(b))));
+        const list = preferLast ? [...btns].reverse() : btns;
+        chosen = list.find(b => re.test(label(b)) && !(no && no.test(label(b))));
         if (chosen) break;
       }
       if (chosen) chosen.setAttribute('data-jarvis-pick', '1');
@@ -661,9 +664,24 @@ class ClaudeVoice:
     PATTERNS = [["voice mode", None], ["use voice|start voice|voice conversation|voice chat", "dictat"],
                 ["voice", "dictat|microphone|mic\\b"], ["waveform|sound wave|audio|speak|talk", "dictat|microphone"]]
 
-    def _click_voice_button(self, page, log_labels=False):
+    def _new_thread(self, page):
+        """Starts a fresh thread in the project (best effort) so each voice chat is its own thread."""
         try:
-            r = page.evaluate(self.PICK_JS, self.PATTERNS)
+            r = page.evaluate(self.PICK_JS, [[["new thread|add thread|start.{0,12}thread|create thread|new session", "file|attach"]], False])
+            if not r["found"]:
+                log(f"New-thread button not found; talking in the main chat. Visible buttons: {r['labels']}")
+                return False
+            page.locator("[data-jarvis-pick]").first.click(timeout=5000)
+            log("Started a new thread")
+            time.sleep(2.0)
+            return True
+        except Exception as e:
+            log(f"New thread problem: {str(e)[:160]}")
+            return False
+
+    def _click_voice_button(self, page, log_labels=False, prefer_last=False):
+        try:
+            r = page.evaluate(self.PICK_JS, [self.PATTERNS, prefer_last])
             if log_labels or not r["found"] and log_labels:
                 log(f"Visible buttons on the Claude page: {r['labels']}")
             if r["found"]:
