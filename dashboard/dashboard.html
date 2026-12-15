@@ -171,6 +171,14 @@
   #c-status { transition:letter-spacing .6s, opacity .4s; } #chat.speaking #c-status { letter-spacing:.45em; }
 
   /* ---- Picture gallery ("Hey Jarvis, show me ...") ---- */
+  #ctl { position:fixed; top:2.4vh; left:50%; transform:translateX(-50%); z-index:9; display:none; align-items:center; gap:1.2vw; max-width:86vw;
+         padding:1.2vh 2.2vw; border-radius:3vh; background:rgba(40,12,12,.82); border:1px solid rgba(255,120,100,.55); color:#ffd9d2; font-size:2.6vh; letter-spacing:.04em; }
+  #ctl.on { display:flex; }
+  #ctl i { width:1.4vh; height:1.4vh; border-radius:50%; background:#ff6b57; animation:ctlp 1.2s ease-in-out infinite; flex:none; }
+  #ctl b { flex:none; white-space:nowrap; font-weight:700; letter-spacing:.14em; font-size:.85em; }
+  #ctl em { flex:none; font-style:normal; opacity:.6; font-size:.85em; white-space:nowrap; }
+  #ctl span { min-width:0; opacity:.85; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  @keyframes ctlp { 50% { opacity:.25; } }
   #gallery { position:fixed; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2.4vh; padding:4vh 5vw;
              background:rgba(10,6,22,.9); opacity:0; pointer-events:none; transition:opacity .7s; }
   #gallery.on { opacity:1; }
@@ -233,6 +241,7 @@
 <div id="chat" class="listening"><canvas id="orb" width="720" height="720"></canvas>
   <div id="c-status">Listening</div><div id="c-heard"></div><div id="c-text"></div></div>
 <div id="answer"><div><div id="a-heard"></div><div id="a-head"><span id="a-icon"></span><span id="a-title"></span></div><div id="a-text"></div></div></div>
+<div id="ctl"><i></i><b>JARVIS IS CONTROLLING THE LAPTOP</b><span id="ctl-t"></span><em>say “stop” to cancel</em></div>
 <div id="gallery"><div id="g-frame"><img id="g-a" alt=""><img id="g-b" alt=""></div><div id="g-bar"><span id="g-icon"></span><span id="g-title"></span><span id="g-cap"></span><span id="g-dots"></span></div></div>
 <div id="timers"></div>
 
@@ -665,6 +674,10 @@ function galleryHide() { document.body.classList.remove("busy"); clearInterval(g
 
 function showJarvis(m) {
   const st = m.state || "idle";
+  // Computer control: any state can carry "control" (text of what Jarvis is doing, or true). Shows a banner while it is set.
+  const ctl = m.control;
+  $("ctl").classList.toggle("on", !!ctl);
+  $("ctl-t").textContent = typeof ctl === "string" && ctl ? "· " + ctl : "";
   if (st === "gallery") { $("answer").classList.remove("on"); $("chat").classList.remove("on"); document.body.classList.add("busy"); galleryShow(m); return; }
   if (st === "chat" && galHideAt) { lastChat = m; return; }   // pictures stay up while the chat carries on underneath
   if (st !== "gallery" && galHideAt) galleryHide();      // anything else (listening, idle...) closes the pictures
