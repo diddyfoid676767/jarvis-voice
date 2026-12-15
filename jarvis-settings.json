@@ -1,0 +1,18 @@
+{
+  "name": "Eli",
+  "placeName": "Yarraville",
+  "latitude": -37.815,
+  "longitude": 144.889,
+  "wakeThreshold": 0.5,
+  "micDevice": null,
+  "voice": "George",
+  "claudeVoice": true,
+  "claudeMaxMinutes": 15,
+  "activeFrom": "07:00",
+  "activeUntil": "21:30",
+  "morningHello": true,
+  "autoDeleteChats": false,
+  "alwaysClaude": true,
+  "claudeUrl": "https://claude.ai/code/project/chan_01N9vQHVVy7ZkhkhajbsX3V1",
+  "persona": ""
+}

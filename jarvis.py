@@ -1,0 +1,867 @@
+# Jarvis: a "Hey Jarvis" voice assistant for the bedroom TV dashboard.
+# ---------------------------------------------------------------------
+# Runs quietly on the ThinkPad. Listens for "Hey Jarvis" (openWakeWord),
+# understands what you say offline (Vosk), answers out loud (Windows voice),
+# and shows the answer on the TV dashboard through the local helper
+# (POST http://localhost:8765/jarvis).
+#
+# Settings: jarvis-settings.json next to this file (no secrets in there).
+# Log: jarvis.log next to this file.
+
+import datetime as dt
+import json
+import os
+import queue
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOG_FILE = os.path.join(HERE, "jarvis.log")
+
+DEFAULTS = {
+    "name": "Eli",
+    "placeName": "Yarraville",
+    "latitude": -37.815,
+    "longitude": 144.889,
+    "helperUrl": "http://localhost:8765",
+    "timetableFile": "C:\\Dashboard\\timetable.json",
+    "wakeThreshold": 0.5,
+    "micDevice": None,          # None = Windows default microphone, or part of the mic's name
+    "voice": "",                # e.g. "George" or "James"; empty = pick a British/Aussie voice if there is one
+    "voiceRate": 0,             # -10 (slow) .. 10 (fast)
+    "listenSeconds": 7,
+    "showSeconds": 12,
+    "activeFrom": "07:00",        # Jarvis wakes up (and gives a morning hello)
+    "activeUntil": "21:30",       # Jarvis goes quiet for the night (timers still ring)
+    "morningHello": True,
+    "autoDeleteChats": False,     # delete the chat Jarvis opened when it closes (best effort, off by default)
+    "persona": "",                # typed intro message; not needed when the project has instructions
+    "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
+    "claudeVoice": True,          # hand bigger questions to Claude's voice mode (no API key needed)
+    "claudeUrl": "https://claude.ai/code/project/chan_01N9vQHVVy7ZkhkhajbsX3V1",
+    "claudeMaxMinutes": 15,       # Claude's window closes by itself after this long
+    "chromePath": "",             # leave empty to find Chrome automatically
+}
+
+
+def log(msg):
+    line = f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}"
+    print(line, flush=True)
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        if os.path.getsize(LOG_FILE) > 2_000_000:
+            os.replace(LOG_FILE, LOG_FILE + ".old")
+    except OSError:
+        pass
+
+
+def load_settings():
+    s = dict(DEFAULTS)
+    path = os.path.join(HERE, "jarvis-settings.json")
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            s.update(json.load(f))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log(f"Couldn't read jarvis-settings.json ({e}); using defaults")
+    return s
+
+
+S = load_settings()
+UA = {"User-Agent": "JarvisHomeDashboard/1.0 (personal use)"}
+
+
+def get_json(url, timeout=8):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+# ------------------------------------------------------------------ TV display
+class Display:
+    """Sends Jarvis's state to the dashboard helper. Never blocks Jarvis."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.id = int(time.time())  # always goes up, even after a restart
+        self.latest = None
+        self.wake = threading.Event()
+        self.timers = []  # list of dicts {label, endsAt(datetime)}
+        threading.Thread(target=self._sender, daemon=True).start()
+
+    def show(self, state, heard="", title="", text="", icon="", seconds=None):
+        with self.lock:
+            self.id += 1
+            self.latest = {
+                "id": self.id, "state": state, "heard": heard, "title": title,
+                "text": text, "icon": icon,
+                "showSeconds": seconds or S["showSeconds"],
+                "timers": [{"label": t["label"], "endsAt": t["endsAt"].isoformat(timespec="seconds")}
+                           for t in self.timers],
+            }
+        self.wake.set()
+
+    def _sender(self):
+        url = S["helperUrl"].rstrip("/") + "/jarvis"
+        while True:
+            self.wake.wait()
+            self.wake.clear()
+            for attempt in range(4):
+                with self.lock:
+                    body = json.dumps(self.latest).encode("utf-8")
+                try:
+                    req = urllib.request.Request(url, data=body, method="POST",
+                                                 headers={"Content-Type": "application/json; charset=utf-8"})
+                    urllib.request.urlopen(req, timeout=2).read()
+                    break
+                except Exception as e:
+                    if attempt == 3:
+                        log(f"Couldn't reach the dashboard helper: {e}")
+                    if self.wake.wait(1.5):  # a newer state arrived; send that instead
+                        self.wake.clear()
+
+
+DISPLAY = Display()
+
+
+# ------------------------------------------------------------------ voice out
+class Voice:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.speaking = threading.Event()
+
+    def _voice(self):
+        import pythoncom
+        import win32com.client
+        pythoncom.CoInitialize()
+        v = win32com.client.Dispatch("SAPI.SpVoice")
+        try:
+            voices = [v.GetVoices().Item(i) for i in range(v.GetVoices().Count)]
+            names = [x.GetDescription() for x in voices]
+            want = S["voice"].lower()
+            pick = None
+            for i, n in enumerate(names):
+                if want and want in n.lower():
+                    pick = i
+                    break
+            if pick is None and not want:
+                for pref in ("george", "ryan", "james", "en-gb", "united kingdom", "english (australia)"):
+                    pick = next((i for i, n in enumerate(names) if pref in n.lower()), None)
+                    if pick is not None:
+                        break
+            if pick is not None:
+                v.Voice = voices[pick]
+            v.Rate = int(S["voiceRate"])
+        except Exception as e:
+            log(f"Voice choice: {e}")
+        return v
+
+    def say(self, text):
+        log(f"Jarvis: {text}")
+        with self.lock:
+            self.speaking.set()
+            try:
+                self._voice().Speak(text)
+            except Exception as e:
+                log(f"Couldn't speak: {e}")
+            finally:
+                self.speaking.clear()
+
+
+VOICE = Voice()
+
+
+def chime(kind="wake"):
+    try:
+        import winsound
+        if kind == "wake":
+            winsound.Beep(880, 90); winsound.Beep(1320, 120)
+        elif kind == "alarm":
+            for _ in range(3):
+                winsound.Beep(988, 200); winsound.Beep(1319, 300); time.sleep(0.15)
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ words -> numbers
+UNITS = {w: i for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen".split())}
+UNITS.update({"a": 1, "an": 1, "couple": 2})
+TENS = {w: 10 * (i + 2) for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}
+
+
+def words_to_number(words):
+    """'twenty five' -> 25, 'one hundred and five' -> 105, '90' -> 90. Returns None if no number."""
+    total, cur, seen = 0, 0, False
+    for w in words:
+        if w.isdigit():
+            cur += int(w); seen = True
+        elif w in UNITS:
+            cur += UNITS[w]; seen = True
+        elif w in TENS:
+            cur += TENS[w]; seen = True
+        elif w == "hundred" and seen:
+            cur = max(cur, 1) * 100
+        elif w == "and" and seen:
+            continue
+        elif w == "half" and seen:
+            cur += 0.5
+        else:
+            if seen:
+                break
+    return (total + cur) if seen else None
+
+
+def parse_duration(text):
+    """'five minutes', 'an hour and a half', 'ninety seconds', 'half an hour' -> seconds"""
+    t = text.replace("-", " ")
+    if re.search(r"\bhalf an? hour\b", t):
+        return 1800
+    secs = 0
+    for m in re.finditer(r"((?:[\w]+\s+){0,4}?)(hours?|minutes?|mins?|seconds?|secs?)\b", t):
+        n = words_to_number(m.group(1).split()[-4:])
+        if n is None:
+            continue
+        unit = m.group(2)
+        secs += n * (3600 if unit.startswith("hour") else 60 if unit.startswith("min") else 1)
+    if secs and re.search(r"\band a half\b", t):
+        secs += 1800 if "hour" in t else 30
+    return int(secs) or None
+
+
+# ------------------------------------------------------------------ skills
+WMO = [(0, "☀️", "clear"), (2, "🌤️", "mostly clear"), (3, "☁️", "cloudy"), (48, "🌫️", "foggy"),
+       (57, "🌦️", "drizzly"), (67, "🌧️", "rainy"), (77, "🌨️", "snowy"), (82, "🌧️", "showery"),
+       (86, "🌨️", "snow showers"), (99, "⛈️", "stormy")]
+
+
+def wmo(code):
+    for top, icon, word in WMO:
+        if code <= top:
+            return icon, word
+    return "⛈️", "stormy"
+
+
+def say_time(n):
+    h = n.hour % 12 or 12
+    return f"{h}:{n.minute:02d} {'am' if n.hour < 12 else 'pm'}"
+
+
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def which_day(text):
+    today = dt.date.today()
+    if "tomorrow" in text:
+        return today + dt.timedelta(days=1), "Tomorrow"
+    for i, d in enumerate(DAYS):
+        if d in text:
+            ahead = (i - today.weekday()) % 7
+            return today + dt.timedelta(days=ahead), d.capitalize()
+    return today, "Today"
+
+
+def skill_weather(text, heard):
+    day, label = which_day(text)
+    d = get_json("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({
+        "latitude": S["latitude"], "longitude": S["longitude"], "timezone": "auto", "forecast_days": 7,
+        "current": "temperature_2m,apparent_temperature,weather_code",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"}))
+    i = d["daily"]["time"].index(day.isoformat()) if day.isoformat() in d["daily"]["time"] else 0
+    icon, word = wmo(d["daily"]["weather_code"][i])
+    hi = round(d["daily"]["temperature_2m_max"][i]); lo = round(d["daily"]["temperature_2m_min"][i])
+    rain = d["daily"]["precipitation_probability_max"][i]
+    if label == "Today":
+        c = d["current"]
+        icon, now_word = wmo(c["weather_code"])
+        spoken = (f"Currently {round(c['temperature_2m'])} degrees and {now_word} in {S['placeName']}, "
+                  f"though it feels like {round(c['apparent_temperature'])}. A high of {hi} today, with a {rain} percent chance of rain.")
+        shown = f"Now {round(c['temperature_2m'])}° · feels {round(c['apparent_temperature'])}°\nHigh {hi}° · Low {lo}°\nRain {rain}%"
+    else:
+        spoken = f"{label} should be {word}, with a high of {hi}, a low of {lo}, and a {rain} percent chance of rain."
+        shown = f"{word.capitalize()}\nHigh {hi}° · Low {lo}°\nRain {rain}%"
+    return spoken, f"Weather · {label}", shown, icon
+
+
+def skill_schedule(text, heard):
+    day, label = which_day(text)
+    path = S["timetableFile"]
+    if not os.path.exists(path):
+        return ("I'm afraid your timetable hasn't been set up yet. Once your schedule is in, I'll gladly read it out.",
+                "Timetable", "Not set up yet", "📅")
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    lessons = data if isinstance(data, list) else data.get("timetable", data.get("lessons", []))
+    dow = (day.weekday() + 1) % 7  # dashboard uses 0 = Sunday, 1 = Monday
+    todays = sorted((l for l in lessons if not l.get("days") or dow in l["days"]), key=lambda l: l["start"])
+    if not todays:
+        return f"Nothing scheduled {label.lower()}. A rare luxury, if I may say so.", f"Timetable · {label}", "Nothing on 🎉", "📅"
+    def t12(hhmm):
+        h, m = map(int, hhmm.split(":"))
+        return say_time(dt.time(h, m))
+    lines = [f"{t12(l['start'])}  {l['title']}" + (f" · {l['room']}" if l.get("room") else "") for l in todays]
+    spoken = f"{label} you have, " + ", ".join(f"{l['title']} at {t12(l['start'])}" for l in todays[:6]) + "."
+    return spoken, f"Timetable · {label}", "\n".join(lines[:6]), "📅"
+
+
+def skill_watch(text, heard):
+    h = get_json(S["helperUrl"].rstrip("/") + "/health", timeout=10)
+    steps, sleep, hr = h.get("steps"), h.get("sleepMinutes"), h.get("restingHr")
+    parts, lines = [], []
+    want_all = not any(w in text for w in ("step", "sleep", "heart"))
+    if (want_all or "step" in text) and steps is not None:
+        parts.append(f"{steps:,} steps so far today"); lines.append(f"👟 {steps:,} steps")
+    if (want_all or "sleep" in text) and sleep is not None:
+        parts.append(f"{sleep // 60} hours {sleep % 60} minutes of sleep last night"); lines.append(f"😴 {sleep // 60}h {sleep % 60}m sleep")
+    if (want_all or "heart" in text) and hr is not None:
+        parts.append(f"a resting heart rate of {hr}"); lines.append(f"❤️ {hr} bpm resting")
+    if not parts:
+        return ("I can't see your watch data just yet. Perhaps sync it with the Garmin app.",
+                "Watch", "No data yet", "⌚")
+    return "So far you have " + ", and ".join(parts) + ".", "Your watch", "\n".join(lines), "⌚"
+
+
+def skill_lookup(topic):
+    topic = topic.strip()
+    if not topic:
+        return None
+    found = get_json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+        {"action": "opensearch", "search": topic, "limit": 1, "namespace": 0, "format": "json"}))
+    if not found[1]:
+        return (f"My apologies, I couldn't find anything about {topic}.", topic.title(), "Nothing found", "🔎")
+    title = found[1][0]
+    s = get_json("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_")))
+    extract = s.get("extract", "").strip()
+    sentences = re.split(r"(?<=[.!?])\s+", extract)
+    spoken = " ".join(sentences[:2]) or f"I found {title}, but there's no summary."
+    shown = " ".join(sentences[:3])
+    return spoken, s.get("title", title), shown[:320], "🔎"
+
+
+# ---- timers
+def timer_watcher():
+    while True:
+        time.sleep(1)
+        now = dt.datetime.now().astimezone()
+        due = [t for t in DISPLAY.timers if t["endsAt"] <= now]
+        if not due:
+            continue
+        for t in due:
+            DISPLAY.timers.remove(t)
+        for t in due:
+            name = t["label"]
+            DISPLAY.show("answer", title="Timer done", text=name, icon="⏰", seconds=20)
+            chime("alarm")
+            VOICE.say(f"Your {name} timer has finished, {S['name']}." if name != "Timer" else f"Your timer has finished, {S['name']}.")
+
+
+def skill_timer(text, heard):
+    if re.search(r"\b(cancel|stop|delete|clear)\b", text):
+        n = len(DISPLAY.timers)
+        DISPLAY.timers.clear()
+        return ("Timer cancelled." if n == 1 else f"Cancelled {n} timers." if n else "There are no timers running.",
+                "Timers", "Cancelled" if n else "None running", "⏱️")
+    if re.search(r"how (long|much time)|time left|left on", text):
+        if not DISPLAY.timers:
+            return "There are no timers running.", "Timers", "None running", "⏱️"
+        now = dt.datetime.now().astimezone()
+        bits = []
+        for t in DISPLAY.timers:
+            left = int((t["endsAt"] - now).total_seconds())
+            bits.append(f"{t['label'].lower()} has {left // 60} minutes {left % 60} seconds left")
+        return ("Your " + ", and ".join(bits) + ".", "Timers", "\n".join(bits), "⏱️")
+    secs = parse_duration(text)
+    if not secs:
+        return "For how long? Something like, set a timer for ten minutes.", "Timer", "How long?", "⏱️"
+    m = re.search(r"\b(?:called|named|for (?:the |my )?)(\w+(?: \w+)?)\s*$", text)
+    label = "Timer"
+    if m and not re.search(r"(hour|minute|min|second|sec)s?$", m.group(1)):
+        label = m.group(1).capitalize()
+    ends = dt.datetime.now().astimezone() + dt.timedelta(seconds=secs)
+    DISPLAY.timers.append({"label": label, "endsAt": ends})
+    h, rem = divmod(secs, 3600); mi, se = divmod(rem, 60)
+    nice = " ".join(x for x in (f"{h} hour{'s' * (h != 1)}" if h else "", f"{mi} minute{'s' * (mi != 1)}" if mi else "",
+                                 f"{se} second{'s' * (se != 1)}" if se else "") if x)
+    return f"Right away. {nice}, starting now.", f"Timer · {label}", f"{nice}\nends {say_time(ends)}", "⏱️"
+
+
+
+# ------------------------------------------------------------------ Claude voice mode (hands-off)
+class ClaudeVoice:
+    """Opens Claude's voice mode in its own Chrome window, hands-free.
+
+    Uses a separate Chrome profile (C:\\Dashboard\\jarvis-chrome) that you sign in to
+    once, so no passwords or keys are ever stored by Jarvis. Mic permission is
+    auto-allowed for that window only.
+    """
+    PORT = 9333
+    SELECTORS = [
+        'button[aria-label*="voice mode" i]', 'button[aria-label*="Use voice" i]',
+        'button[aria-label*="voice" i]', '[data-testid*="voice" i]',
+        'button[aria-label*="conversation" i]', 'button[aria-label*="audio" i]',
+    ]
+
+    def __init__(self):
+        self.proc = None
+        self.opened_at = 0.0
+        self.ready = threading.Event()
+        self.error = None
+        self.closing = False
+        self.done = threading.Event()
+
+    @property
+    def active(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def _chrome(self):
+        import shutil
+        cands = [S["chromePath"],
+                 os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+                 os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+                 os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+                 shutil.which("chrome") or ""]
+        return next((c for c in cands if c and os.path.exists(c)), None)
+
+    def _kill_leftovers(self):
+        """Close any Chrome still holding Jarvis's own profile (e.g. left over from signing in).
+        Never touches your normal Chrome or the dashboard window."""
+        import subprocess
+        cmd = ("Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
+               "Where-Object { $_.CommandLine -like '*jarvis-chrome*' } | "
+               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd],
+                           timeout=20, creationflags=0x08000000)
+        except Exception as e:
+            log(f"Couldn't clean up old Claude window: {e!r}")
+
+    def start(self):
+        import subprocess
+        chrome = self._chrome()
+        if not chrome:
+            raise RuntimeError("Chrome not found")
+        self._kill_leftovers()
+        time.sleep(1)
+        profile = r"C:\Dashboard\jarvis-chrome"
+        self.proc = subprocess.Popen([
+            chrome, f"--user-data-dir={profile}", f"--remote-debugging-port={self.PORT}",
+            "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+            "--no-first-run", "--no-default-browser-check", "--disable-background-mode",
+            "--app=" + S["claudeUrl"]])
+        self.opened_at = time.time()
+        self.ready = threading.Event()
+        self.error = None
+        self.closing = False
+        self.done = threading.Event()
+        threading.Thread(target=self._drive, daemon=True).start()
+        if not self.ready.wait(60) or self.error:
+            raise RuntimeError(self.error or "Claude window took too long")
+
+    # Reads the conversation text off Claude's page so it can be shown on the TV.
+    # claude.ai's layout can change, so this tries a few ways and never crashes Jarvis.
+    READ_JS = """() => {
+      const pick = (sels) => { for (const s of sels) { const n = document.querySelectorAll(s); if (n.length) return n; } return []; };
+      const last = (n) => n.length ? n[n.length-1].innerText.trim() : "";
+      const me = pick(['[data-testid="user-message"]']);
+      const ai = pick(['.font-claude-response', '.font-claude-message', '[data-testid="assistant-message"]']);
+      return { user: last(me), ai: last(ai), count: ai.length };
+    }"""
+
+    def _drive(self):
+        from playwright.sync_api import sync_playwright
+        try:
+            with sync_playwright() as p:
+                browser = None
+                import urllib.request as _u
+                for _ in range(20):
+                    try:
+                        _u.urlopen(f"http://127.0.0.1:{self.PORT}/json/version", timeout=1).read()
+                        break
+                    except Exception:
+                        time.sleep(1)
+                for _ in range(15):
+                    try:
+                        browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{self.PORT}")
+                        break
+                    except Exception:
+                        time.sleep(1)
+                if not browser:
+                    raise RuntimeError("Couldn't talk to the Claude window (Chrome debugging port " + str(self.PORT) + " didn't answer)")
+                page = None
+                for _ in range(15):
+                    page = next((pg for c in browser.contexts for pg in c.pages if "claude.ai" in pg.url), None)
+                    if page:
+                        break
+                    time.sleep(1)
+                if page is None:
+                    raise RuntimeError("Claude window didn't open")
+                page.wait_for_load_state("domcontentloaded")
+                log(f"Claude window opened at {page.url}")
+                if "login" in page.url or "/logout" in page.url:
+                    raise RuntimeError("NOT_SIGNED_IN")
+                self._send_persona(page)
+                clicked = False
+                for _ in range(15):
+                    for sel in self.SELECTORS:
+                        loc = page.locator(sel).first
+                        if loc.count():
+                            loc.click(); clicked = True
+                            log(f"Claude voice mode started using {sel}")
+                            break
+                    if clicked:
+                        break
+                    time.sleep(1)
+                if not clicked:
+                    try:
+                        labels = page.evaluate("() => [...document.querySelectorAll('button')].map(b => (b.getAttribute('aria-label')||b.innerText||'').trim()).filter(Boolean).slice(0,40)")
+                        log(f"Voice button not found. Page: {page.url}. Buttons seen: {labels}")
+                    except Exception:
+                        pass
+                    raise RuntimeError("Couldn't find Claude's voice button")
+                self.ready.set()
+
+                shown = ("", "")
+                start_url = page.url
+                while self.active and not self.closing:
+                    time.sleep(1.2)
+                    try:
+                        r = page.evaluate(self.READ_JS)
+                    except Exception:
+                        continue
+                    cur = (r.get("user", ""), r.get("ai", ""))
+                    if cur != shown and cur[1]:
+                        shown = cur
+                        text = cur[1]
+                        if len(text) > 420:
+                            text = text[:420].rsplit(" ", 1)[0] + "..."
+                        DISPLAY.show("answer", heard=cur[0][:140], title="Claude", text=text, icon="💬",
+                                     seconds=45)
+                if S["autoDeleteChats"]:
+                    self._delete_chat(page, start_url)
+        except Exception as e:
+            self.error = str(e)
+            self.ready.set()
+        finally:
+            self.done.set()
+
+    def _send_persona(self, page):
+        """Types Jarvis's personality as the first message of this chat only (best effort)."""
+        text = (S.get("persona") or "").strip()
+        if not text:
+            return
+        try:
+            box = None
+            for _ in range(15):
+                for sel in ('div[contenteditable="true"]', 'textarea'):
+                    loc = page.locator(sel).first
+                    if loc.count():
+                        box = loc
+                        break
+                if box:
+                    break
+                time.sleep(1)
+            if not box:
+                log("Persona: couldn't find the message box")
+                return
+            box.click()
+            box.fill(text)
+            page.keyboard.press("Enter")
+            time.sleep(1.5)
+            log("Persona message sent")
+        except Exception as e:
+            log(f"Persona message failed (carrying on): {e!r}")
+
+    def _delete_chat(self, page, start_url):
+        """Best effort. Only ever deletes the chat this session opened (a /chat/<id> page)."""
+        try:
+            if "/chat/" not in page.url:
+                log("Not deleting: no new chat was created")
+                return
+            before = page.url
+            for sel in ('button[data-testid="chat-menu-trigger"]', 'button[aria-label*="chat options" i]',
+                        'button[aria-label*="more options" i]'):
+                loc = page.locator(sel).first
+                if loc.count():
+                    loc.click(); break
+            page.get_by_text("Delete", exact=True).first.click(timeout=4000)
+            page.get_by_role("button", name=re.compile("delete", re.I)).last.click(timeout=4000)
+            time.sleep(1.5)
+            log(f"Deleted chat {before}")
+        except Exception as e:
+            log(f"Couldn't delete the chat (it stays in your history): {e!r}")
+
+    def stop(self):
+        if self.proc is not None:
+            if S["autoDeleteChats"] and self.ready.is_set() and not self.error:
+                self.closing = True
+                self.done.wait(15)
+            try:
+                self.proc.terminate()
+            except Exception:
+                pass
+            self.proc = None
+            self._kill_leftovers()
+
+
+CLAUDE = ClaudeVoice()
+
+
+def hand_to_claude(heard):
+    """Open Claude voice mode. Returns a (spoken, title, shown, icon) result."""
+    DISPLAY.show("answer", heard=heard, title="Asking Claude", text="Claude is listening.\nJust talk. Answers will show here.\nSay \"Hey Jarvis\" to finish.", icon="🎙️", seconds=20)
+    try:
+        CLAUDE.start()
+    except Exception as e:
+        CLAUDE.stop()
+        if str(e) == "NOT_SIGNED_IN":
+            return ("Claude isn't signed in on this laptop yet. Run the Jarvis setup again to sign in once.",
+                    "Claude", "Sign-in needed (run SETUP)", "🔑")
+        log(f"Claude hand-off failed: {e!r}")
+        return None
+    return ("", "Claude is listening", "Just talk.\nSay \"Hey Jarvis\" to finish.", "🎙️")
+
+
+def is_active(now=None):
+    n = (now or dt.datetime.now()).strftime("%H:%M")
+    a, b = S["activeFrom"], S["activeUntil"]
+    return (a <= n < b) if a <= b else (n >= a or n < b)
+
+
+def schedule_watcher():
+    """Wakes Jarvis in the morning with a short hello, and puts it to sleep at night."""
+    was = is_active()
+    while True:
+        time.sleep(20)
+        now = is_active()
+        if now == was:
+            continue
+        was = now
+        if now:
+            log("Good morning: Jarvis is awake")
+            if S["morningHello"]:
+                try:
+                    w = skill_weather(" ", "")
+                    DISPLAY.show("answer", title=f"Good morning, {S['name']}", text=w[2], icon="☀️", seconds=20)
+                    VOICE.say(f"Good morning, {S['name']}. " + w[0])
+                except Exception as e:
+                    log(f"Morning hello failed: {e!r}")
+        else:
+            log("Good night: Jarvis is sleeping")
+            CLAUDE.stop()
+            DISPLAY.show("idle")
+
+
+# ---- the brain: decide what was asked
+def answer(heard):
+    """Returns (spoken, title, shown, icon) or None for 'say nothing'."""
+    t = " " + heard.lower().strip() + " "
+    n = dt.datetime.now()
+    name = S["name"]
+    if re.search(r"\b(never mind|nevermind|cancel that|forget it)\b", t) and "timer" not in t:
+        return None
+    if "timer" in t or re.search(r"\b(remind me in|countdown)\b", t):
+        return skill_timer(t.strip(), heard)
+    if re.search(r"\bwhat( is|'s|s)? the time\b|\bwhat time\b|\btime is it\b", t):
+        return f"It is {say_time(n)}, {name}.", "Time", say_time(n), "🕐"
+    if re.search(r"\b(date|what day)\b", t):
+        return f"It's {n:%A} the {n.day}{'th' if 11 <= n.day <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n.day % 10, 'th')} of {n:%B}.", \
+            "Today", f"{n:%A}\n{n.day} {n:%B %Y}", "📅"
+    if re.search(r"\b(weather|temperature|rain|raining|umbrella|hot|cold|warm|sunny|forecast|jacket)\b", t):
+        return skill_weather(t, heard)
+    if re.search(r"\b(timetable|schedule|class|classes|school|what's on|whats on|what is on|lessons?)\b", t):
+        return skill_schedule(t, heard)
+    if re.search(r"\b(steps|sleep|slept|heart rate|heart|watch)\b", t):
+        return skill_watch(t, heard)
+    if re.search(r"\b(good night|goodnight)\b", t):
+        return f"Good night, {name}. I'll keep watch.", "Good night", "Sleep well 🌙", "🌙"
+    if re.search(r"\b(good morning)\b", t):
+        return f"Good morning, {name}! " + skill_weather(" ", heard)[0], "Good morning", "Have a great day", "☀️"
+    if re.search(r"\b(thank you|thanks|cheers)\b", t):
+        return "Always a pleasure.", "", "", ""
+    if re.search(r"\b(hello|hi|hey|how are you)\b", t) and len(t.split()) <= 4:
+        return f"At your service, {name}.", "Hello", f"Hi {name} 👋", "👋"
+    if re.search(r"\b(who are you|your name|what can you do|help)\b", t):
+        return ("I'm Jarvis, your assistant. I can tell you the time and weather, set timers, "
+                "read your schedule, check your steps and sleep, or look things up.", "Jarvis", 
+                "Time · Weather · Timers\nTimetable · Watch\n\"Who is...\" / \"What is...\"", "🤖")
+    m = re.search(r"\b(?:who (?:is|was|were|are)|what (?:is|are|was|were) (?:a |an |the )?|what's (?:a |an |the )?|"
+                  r"tell me about|search (?:for )?|look up|google|define)\s+(.+)", t)
+    if S["claudeVoice"]:
+        r = hand_to_claude(heard)
+        if r:
+            return r
+    if m:
+        return skill_lookup(m.group(1))
+    return None if not heard.strip() else (
+        "I'm afraid I can't help with that yet. Try the weather, a timer, your schedule, or ask me who or what something is.",
+        "Not sure", "Try: weather · timer · schedule\n\"who is…\" · \"what is…\"", "🤔")
+
+
+# ------------------------------------------------------------------ listening
+def find_mic():
+    import sounddevice as sd
+    want = S.get("micDevice")
+    if want in (None, ""):
+        return None
+    if isinstance(want, int):
+        return want
+    for i, d in enumerate(sd.query_devices()):
+        if d["max_input_channels"] > 0 and str(want).lower() in d["name"].lower():
+            return i
+    log(f"Mic '{want}' not found; using the default mic")
+    return None
+
+
+def main():
+    import numpy as np
+    import sounddevice as sd
+    import vosk
+    from openwakeword.model import Model
+
+    vosk.SetLogLevel(-1)
+    vosk_dir = os.path.join(HERE, "models", "vosk")
+    stt_model = vosk.Model(vosk_dir)
+    wake = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+    threshold = float(S["wakeThreshold"])
+
+    audio = queue.Queue()
+    CHUNK = 1280  # 80 ms at 16 kHz
+
+    def on_audio(indata, frames, t, status):
+        if not VOICE.speaking.is_set():
+            audio.put(bytes(indata))
+
+    threading.Thread(target=timer_watcher, daemon=True).start()
+    threading.Thread(target=schedule_watcher, daemon=True).start()
+    DISPLAY.show("idle")
+
+    with sd.RawInputStream(samplerate=16000, blocksize=CHUNK, channels=1, dtype="int16",
+                           device=find_mic(), callback=on_audio):
+        log("Jarvis is listening for 'Hey Jarvis'")
+        while True:
+            try:
+                data = audio.get(timeout=5)
+            except queue.Empty:
+                data = None
+            if CLAUDE.active and time.time() - CLAUDE.opened_at > 60 * float(S["claudeMaxMinutes"]):
+                CLAUDE.stop(); DISPLAY.show("idle")
+            if data is None or not is_active():
+                continue
+            score = wake.predict(np.frombuffer(data, dtype=np.int16))["hey_jarvis"]
+            if score < threshold:
+                continue
+
+            log(f"Wake word heard (score {score:.2f})")
+            if CLAUDE.active:
+                CLAUDE.stop()
+                DISPLAY.show("idle")
+                chime("wake")
+                audio.queue.clear(); wake.reset()
+                continue
+            DISPLAY.show("listening")
+            chime("wake")
+            while not audio.empty():  # throw away the "hey jarvis" part
+                audio.get_nowait()
+
+            if S["alwaysClaude"] and S["claudeVoice"]:
+                r = hand_to_claude("")
+                if r is None:
+                    VOICE.say("I'm afraid I couldn't reach Claude just now.")
+                    DISPLAY.show("answer", title="Couldn't reach Claude", text="Check the internet and sign-in.\nSee jarvis.log", icon="⚠️")
+                else:
+                    spoken, title, shown, icon = r
+                    DISPLAY.show("answer", title=title, text=shown, icon=icon, seconds=20)
+                    if spoken:
+                        VOICE.say(spoken)
+                while not audio.empty():
+                    audio.get_nowait()
+                wake.reset()
+                continue
+
+            rec = vosk.KaldiRecognizer(stt_model, 16000)
+            heard, start, got_speech = "", time.time(), False
+            while time.time() - start < float(S["listenSeconds"]):
+                try:
+                    chunk = audio.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if rec.AcceptWaveform(chunk):
+                    heard = json.loads(rec.Result()).get("text", "")
+                    if heard:
+                        break
+                elif json.loads(rec.PartialResult()).get("partial"):
+                    got_speech = True
+                elif not got_speech and time.time() - start > 4:
+                    break  # nobody spoke
+            if not heard:
+                heard = json.loads(rec.FinalResult()).get("text", "")
+            heard = heard.strip()
+            if heard in ("", "the", "huh"):
+                heard = ""
+            log(f"Heard: {heard!r}")
+
+            if not heard:
+                DISPLAY.show("idle")
+            else:
+                DISPLAY.show("thinking", heard=heard)
+                try:
+                    result = answer(heard)
+                except Exception as e:
+                    log(f"Skill failed: {e!r}")
+                    result = ("My apologies, something went wrong. Please check the internet connection.",
+                              "Oops", "Couldn't get that right now", "⚠️")
+                if result is None:
+                    DISPLAY.show("idle")
+                else:
+                    spoken, title, shown, icon = result
+                    DISPLAY.show("answer", heard=heard, title=title, text=shown, icon=icon)
+                    if spoken:
+                        VOICE.say(spoken)
+
+            while not audio.empty():
+                audio.get_nowait()
+            wake.reset()
+
+
+_LOCK = None
+
+
+def only_one_jarvis():
+    """Make sure only one Jarvis runs at a time (otherwise several answer at once)."""
+    global _LOCK
+    import socket
+    _LOCK = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        _LOCK.bind(("127.0.0.1", 8799))
+        _LOCK.listen(1)
+        return True
+    except OSError:
+        return False
+
+
+if __name__ == "__main__":
+    if "--test" not in sys.argv and not only_one_jarvis():
+        log("Another Jarvis is already running, so this copy is closing.")
+        sys.exit(0)
+    if "--test" in sys.argv:
+        # Type questions instead of speaking: python jarvis.py --test
+        while True:
+            q = input("You: ")
+            r = answer(q)
+            print("Jarvis:", r)
+            if r:
+                DISPLAY.show("answer", heard=q, title=r[1], text=r[2], icon=r[3])
+    else:
+        while True:
+            try:
+                main()
+            except Exception as e:
+                log(f"Jarvis stopped with an error: {e!r}. Restarting in 10 seconds.")
+                time.sleep(10)
