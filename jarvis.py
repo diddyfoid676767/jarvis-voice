@@ -1413,7 +1413,8 @@ def main():
                     DISPLAY.show("answer", title="Couldn't reach Claude", text="Check the internet and sign-in.\nSee jarvis.log", icon="⚠️")
                 else:
                     spoken, title, shown, icon = r
-                    DISPLAY.show("answer", title=title, text=shown, icon=icon, seconds=20)
+                    if not CLAUDE.active:   # during a Claude chat the TV keeps the talk screen
+                        DISPLAY.show("answer", title=title, text=shown, icon=icon, seconds=20)
                     if spoken:
                         VOICE.say(spoken)
                 if greet_thread is not None:
@@ -1460,7 +1461,8 @@ def main():
                     DISPLAY.show("idle")
                 else:
                     spoken, title, shown, icon = result
-                    DISPLAY.show("answer", heard=heard, title=title, text=shown, icon=icon)
+                    if not CLAUDE.active:   # during a Claude chat the TV keeps the talk screen
+                        DISPLAY.show("answer", heard=heard, title=title, text=shown, icon=icon)
                     if spoken:
                         VOICE.say(spoken)
 
