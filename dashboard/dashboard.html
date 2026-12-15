@@ -171,6 +171,36 @@
   #c-status { transition:letter-spacing .6s, opacity .4s; } #chat.speaking #c-status { letter-spacing:.45em; }
 
   /* ---- Picture gallery ("Hey Jarvis, show me ...") ---- */
+  /* ---- music player: full screen, or a mini bar while Jarvis is talking ---- */
+  #music { position:fixed; inset:0; z-index:5; display:none; overflow:hidden; background:#07050f; color:#fff3e0; }
+  #music.on { display:block; }
+  #m-bg { position:absolute; inset:-8%; background-size:cover; background-position:center; filter:blur(7vh) saturate(1.25) brightness(.5); transform:scale(1.1); }
+  #m-main { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:5vw; padding:0 6vw 14vh; }
+  #m-art { width:46vh; height:46vh; border-radius:2.4vh; background:#1b1530 center/cover no-repeat; box-shadow:0 3vh 9vh rgba(0,0,0,.6); flex:none; }
+  #m-info { min-width:0; max-width:40vw; }
+  #m-kind { font-size:2vh; letter-spacing:.35em; opacity:.6; margin-bottom:1.6vh; }
+  #m-title { font-size:7.2vh; font-weight:600; line-height:1.08; overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
+  #m-artist { font-size:3.8vh; margin-top:1.6vh; opacity:.8; font-weight:300; }
+  #m-prog { margin-top:4vh; height:.7vh; border-radius:1vh; background:rgba(255,255,255,.18); overflow:hidden; }
+  #m-prog i { display:block; height:100%; width:0; background:linear-gradient(90deg,#ffc65a,#ff8fb8); }
+  #m-time { display:flex; justify-content:space-between; margin-top:1vh; font-size:2.1vh; opacity:.6; }
+  #m-vis { position:absolute; left:0; right:0; bottom:0; width:100%; height:24vh; }
+  #m-mini { display:none; }
+  body.chatting #music { inset:auto; left:2.4vw; bottom:3vh; width:34vw; height:11vh; border-radius:2.2vh; background:rgba(20,13,38,.92);
+           border:1px solid rgba(255,255,255,.16); box-shadow:0 1.6vh 5vh rgba(0,0,0,.5); }
+  body.chatting #m-bg, body.chatting #m-main, body.chatting #m-vis { display:none; }
+  body.chatting #m-mini { display:flex; align-items:center; gap:1.4vw; height:100%; padding:0 1.4vw; }
+  #m-mini .art { width:8vh; height:8vh; border-radius:1.2vh; background:#1b1530 center/cover no-repeat; flex:none; }
+  #m-mini .txt { min-width:0; flex:1; }
+  #m-mini .t { font-size:2.6vh; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #m-mini .a { font-size:2.1vh; opacity:.7; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #m-mini .eq { display:flex; align-items:flex-end; gap:.35vh; height:3.4vh; flex:none; }
+  #m-mini .eq i { width:.55vh; background:#ffc65a; height:30%; border-radius:.3vh; animation:eqb .9s ease-in-out infinite; }
+  #m-mini .eq i:nth-child(2) { animation-delay:.2s; } #m-mini .eq i:nth-child(3) { animation-delay:.45s; } #m-mini .eq i:nth-child(4) { animation-delay:.1s; }
+  #music.paused #m-mini .eq i { animation-play-state:paused; height:20%; }
+  body.busy #music:not(.paused) #m-mini .eq i { animation-play-state:running !important; }
+  @keyframes eqb { 50% { height:100%; } }
+  #sp-hold { position:fixed; left:-700px; bottom:0; width:320px; height:152px; opacity:.02; pointer-events:none; }
   #panel { position:fixed; left:2.4vw; bottom:3vh; z-index:6; display:none; flex-direction:column; width:36vw; border-radius:2.4vh; overflow:hidden;
            background:rgba(18,12,34,.88); border:1px solid rgba(255,255,255,.18); box-shadow:0 2vh 6vh rgba(0,0,0,.5); }
   #panel.on { display:flex; }
@@ -248,6 +278,13 @@
 <div id="chat" class="listening"><canvas id="orb" width="720" height="720"></canvas>
   <div id="c-status">Listening</div><div id="c-heard"></div><div id="c-text"></div></div>
 <div id="answer"><div><div id="a-heard"></div><div id="a-head"><span id="a-icon"></span><span id="a-title"></span></div><div id="a-text"></div></div></div>
+<div id="music"><div id="m-bg"></div>
+  <div id="m-main"><div id="m-art"></div><div id="m-info"><div id="m-kind">NOW PLAYING</div><div id="m-title"></div><div id="m-artist"></div>
+    <div id="m-prog"><i id="m-bar"></i></div><div id="m-time"><span id="m-pos">0:00</span><span id="m-dur">0:00</span></div></div></div>
+  <canvas id="m-vis" width="1920" height="260"></canvas>
+  <div id="m-mini"><div class="art" id="mm-art"></div><div class="txt"><div class="t" id="mm-t"></div><div class="a" id="mm-a"></div></div><div class="eq"><i></i><i></i><i></i><i></i></div></div>
+</div>
+<div id="sp-hold"></div>
 <div id="panel"><div id="p-bar"></div><div id="p-body"></div></div>
 <div id="ctl"><i></i><b>JARVIS IS CONTROLLING THE LAPTOP</b><span id="ctl-t"></span><em>say “stop” to cancel</em></div>
 <div id="gallery"><div id="g-frame"><img id="g-a" alt=""><img id="g-b" alt=""></div><div id="g-bar"><span id="g-icon"></span><span id="g-title"></span><span id="g-cap"></span><span id="g-dots"></span></div></div>
@@ -686,13 +723,14 @@ function showJarvis(m) {
   const ctl = m.control;
   $("ctl").classList.toggle("on", !!ctl);
   $("ctl-t").textContent = typeof ctl === "string" && ctl ? "· " + ctl : "";
-  if (st === "gallery") { $("answer").classList.remove("on"); $("chat").classList.remove("on"); document.body.classList.add("busy"); galleryShow(m); return; }
+  if (st === "gallery") { document.body.classList.add("chatting"); $("answer").classList.remove("on"); $("chat").classList.remove("on"); document.body.classList.add("busy"); galleryShow(m); return; }
   if (st === "chat" && galHideAt) { lastChat = m; return; }   // pictures stay up while the chat carries on underneath
   if (st !== "gallery" && galHideAt) galleryHide();      // anything else (listening, idle...) closes the pictures
   lastChat = st === "chat" ? m : null;
   $("pill").textContent = st === "thinking" ? "Thinking…" : "Listening…";
   $("pill").classList.toggle("on", st === "listening" || st === "thinking");
   const chatOn = st === "chat";
+  document.body.classList.toggle("chatting", st !== "idle");      // music shrinks to a mini bar while Jarvis is listening / talking / answering
   $("chat").classList.toggle("on", chatOn);
   document.body.classList.toggle("busy", chatOn);
   if (!chatOn) orbShow(false);
@@ -729,12 +767,12 @@ function renderTimers() {
 // ---- Embedded panel (Spotify / YouTube / web page) driven by the "panel" field of the /jarvis feed ----
 // panel = {id, kind:"spotify"|"youtube"|"web"|"none", uri, url, title, command:"open"|"playpause"|"next"|"prev"|"volup"|"voldown"|"mute"|"close"}
 let panelId = null, spCtl = null, spApi = null, spQueue = null;
-function panelHide() { spCtl = null; spQueue = null; $("panel").classList.remove("on", "web"); $("p-body").innerHTML = ""; }
+function panelHide() { musicClose(); spCtl = null; spQueue = null; $("panel").classList.remove("on", "web"); $("p-body").innerHTML = ""; }
 function panelFrame(src, h) {
   const f = document.createElement("iframe"); f.src = src; f.style.height = h; f.allow = "autoplay; encrypted-media; fullscreen; clipboard-write";
   f.referrerPolicy = "no-referrer"; $("p-body").appendChild(f);
 }
-window.onSpotifyIframeApiReady = (api) => { spApi = api; if (spQueue) { const u = spQueue; spQueue = null; spotifyOpen(u); } };
+window.onSpotifyIframeApiReady = (api) => { spApi = api; if (spQueue && spQueue.music) { const f = spQueue.music; spQueue = null; f(api); } else if (spQueue) { const u = spQueue; spQueue = null; spotifyOpen(u); } };
 function spotifyOpen(uri) {
   const mm = /^spotify:(track|album|playlist|artist|episode|show):([A-Za-z0-9]+)$/.exec(String(uri || ""));
   if (!mm) return;
@@ -758,7 +796,7 @@ function handlePanel(p) {
   if (cmd === "open") {
     panelHide();
     $("p-bar").textContent = p.title || "";
-    if (p.kind === "spotify") { $("panel").classList.add("on"); spotifyOpen(p.uri); }
+    if (p.kind === "spotify") { musicOpen(p); }
     else if (p.kind === "youtube") {
       const mm = /(?:v=|youtu\.be\/|embed\/)([\w-]{11})/.exec(String(p.url || ""));
       if (!mm) return;
@@ -770,6 +808,68 @@ function handlePanel(p) {
   }
   if (cmd === "playpause" && spCtl) { try { spCtl.togglePlay(); } catch (e) {} }
   // next / prev / volume: the Spotify embed has no such controls here, so they are ignored (Jarvis handles volume itself)
+}
+
+// ---- Music player (Spotify): full screen with visualiser, mini bar while Jarvis is talking ----
+let mState = { paused: true, pos: 0, dur: 0 }, mRaf = 0, mLast = 0, mT = 0;
+const fmt = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
+function musicMeta(title, artist, art) {
+  $("m-title").textContent = title || ""; $("mm-t").textContent = title || "";
+  $("m-artist").textContent = artist || ""; $("mm-a").textContent = artist || "";
+  const u = /^https:\/\//i.test(art || "") ? 'url("' + art.replace(/"/g, "") + '")' : "";
+  $("m-art").style.backgroundImage = u; $("mm-art").style.backgroundImage = u; $("m-bg").style.backgroundImage = u;
+}
+function musicUi() {
+  $("music").classList.toggle("paused", !!mState.paused);
+  $("m-bar").style.width = (mState.dur ? Math.min(100, mState.pos / mState.dur * 100) : 0) + "%";
+  $("m-pos").textContent = fmt(mState.pos); $("m-dur").textContent = fmt(mState.dur);
+}
+function visFrame(ts) {
+  mRaf = requestAnimationFrame(visFrame);
+  if (ts - mLast < 33) return; mLast = ts;                            // ~30 fps keeps the laptop cool
+  if (!$("music").classList.contains("on") || document.body.classList.contains("chatting")) return;
+  const cv = $("m-vis"), c = cv.getContext("2d"), W = cv.width, H = cv.height, n = 64, bw = W / n;
+  mT += mState.paused ? 0 : 0.045;
+  if (!mState.paused) mState.pos += 33;                              // smooth progress between the player's updates
+  c.clearRect(0, 0, W, H);
+  const g = c.createLinearGradient(0, H, 0, 0); g.addColorStop(0, "rgba(255,198,90,.85)"); g.addColorStop(1, "rgba(255,143,184,.25)");
+  c.fillStyle = g;
+  for (let i = 0; i < n; i++) {
+    const a = mState.paused ? 0.04 : 0.18 + 0.82 * Math.abs(Math.sin(mT * 1.7 + i * 0.35) * Math.cos(mT * 0.9 - i * 0.21) * (0.55 + 0.45 * Math.sin(mT * 2.6 + i * 0.9)));
+    const h = Math.max(4, a * H * (0.55 + 0.45 * Math.sin(i / n * Math.PI)));
+    c.fillRect(i * bw + bw * 0.18, H - h, bw * 0.64, h);
+  }
+  if (!mState.paused) musicUi();
+}
+function musicClose() { spCtl = null; spQueue = null; $("music").classList.remove("on", "paused"); $("sp-hold").innerHTML = ""; cancelAnimationFrame(mRaf); mRaf = 0; }
+async function musicOpen(p) {
+  const mm = /^spotify:(track|album|playlist|artist|episode|show):([A-Za-z0-9]+)$/.exec(String(p.uri || ""));
+  if (!mm) return;
+  musicMeta(p.title || "", p.artist || "", p.art || "");
+  mState = { paused: false, pos: 0, dur: 0 };
+  $("m-kind").textContent = mm[1] === "track" ? "NOW PLAYING" : mm[1].toUpperCase();
+  $("music").classList.add("on"); musicUi();
+  if (!mRaf) mRaf = requestAnimationFrame(visFrame);
+  if (!p.art || !p.title) {                                           // no details in the feed: ask Spotify's public oEmbed for title and cover
+    try {
+      const r = await (await fetch("https://open.spotify.com/oembed?url=" + encodeURIComponent("https://open.spotify.com/" + mm[1] + "/" + mm[2]))).json();
+      musicMeta(p.title || r.title || "", p.artist || "", p.art || r.thumbnail_url || "");
+    } catch (e) {}
+  }
+  const hold = $("sp-hold"); hold.innerHTML = "";
+  const start = (api) => {
+    const holder = document.createElement("div"); hold.appendChild(holder);
+    api.createController(holder, { uri: p.uri, width: 320, height: 152 }, (ctl) => {
+      spCtl = ctl;
+      ctl.addListener("ready", () => { try { ctl.play(); } catch (e) {} });
+      ctl.addListener("playback_update", (e) => { const d = (e && e.data) || {}; mState.paused = !!d.isPaused; mState.pos = d.position || 0; mState.dur = d.duration || mState.dur; musicUi(); });
+    });
+  };
+  if (spApi) start(spApi);
+  else {
+    spQueue = { music: start };
+    if (!window._spScript) { window._spScript = 1; const sc = document.createElement("script"); sc.src = "https://open.spotify.com/embed/iframe-api/v1"; sc.async = true; document.head.appendChild(sc); }
+  }
 }
 async function pollJarvis() {
   try {
