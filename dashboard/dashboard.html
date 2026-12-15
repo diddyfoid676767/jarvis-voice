@@ -73,13 +73,13 @@
   #a-head { display:flex; align-items:center; gap:2vw; font-size:6vh; color:var(--accent); margin-bottom:2vh; }
   #a-text { font-size:4.6vh; line-height:1.35; white-space:pre-line; }
   /* Jarvis voice chat: Claude's words on the TV with a listening / thinking / speaking animation */
-  #chat { position:fixed; inset:0; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3vh;
-          padding:5vh 8vw; background:#070a10fa; opacity:0; pointer-events:none; transition:opacity .8s; text-align:center; }
+  #chat { position:fixed; inset:0; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2vh;
+          padding:4vh 8vw; background:#070a10fd; opacity:0; pointer-events:none; transition:opacity .8s; text-align:center; }
   #chat.on { opacity:1; }
-  #orb { width:38vh; height:38vh; margin:-3vh 0; }
+  #orb { width:30vh; height:30vh; margin:-2vh 0; flex:none; }
   #c-status { font-size:3vh; letter-spacing:.2em; text-transform:uppercase; color:var(--dim); }
-  #c-heard { font-size:3.2vh; color:var(--dim); max-width:80vw; min-height:4vh; }
-  #c-text { font-size:5.4vh; line-height:1.35; max-width:80vw; max-height:44vh; overflow:hidden; white-space:pre-line; }
+  #c-heard { font-size:2.8vh; color:var(--dim); max-width:78vw; min-height:3.4vh; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #c-text { font-size:5.4vh; line-height:1.32; font-weight:300; max-width:78vw; overflow:hidden; white-space:pre-line; text-wrap:balance; }
   #chat.speaking #c-status { color:var(--accent); } #chat.listening #c-status, #chat.thinking #c-status { color:var(--blue); }
   #timers { position:fixed; left:2.5vw; bottom:1.5vh; display:flex; gap:1vw; z-index:4; }
   .timer { background:var(--tile); border:.3vh solid var(--accent); border-radius:3vh; padding:.8vh 1.6vw; font-size:2.8vh; font-variant-numeric:tabular-nums; }
@@ -383,6 +383,7 @@ function highlightLesson(n) {
   });
 }
 async function loadCalendar() {
+  if (ORB.running) { setTimeout(loadCalendar, 20000); return; }
   let next = CONFIG.calendarRefreshMinutes * 60000;
   try {
     const d = await (await fetch(CONFIG.helperUrl + "/calendar", {cache:"no-store"})).json();
@@ -407,6 +408,7 @@ async function loadCalendar() {
 let healthOk = false;
 async function loadHealth() {
   if (!CONFIG.helperUrl) return;
+  if (ORB.running) { setTimeout(loadHealth, 20000); return; }   // don't keep the helper busy during a chat
   let next = 5*60000;                       // refresh every 5 minutes once it works
   try {
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 45000);
@@ -474,6 +476,13 @@ function orbShow(on, mode) {
   if (!on) ORB.running = false;
 }
 
+// Shrinks Claude's reply until it fits the space under the orb (long answers get smaller, short ones stay big)
+function fitChatText() {
+  const t = $("c-text"), room = innerHeight * (m_room()); let fs = 5.4;
+  t.style.fontSize = fs + "vh";
+  while (t.scrollHeight > room && fs > 2.4) { fs -= 0.2; t.style.fontSize = fs + "vh"; }
+}
+const m_room = () => 0.40;
 let jId = -1, jTimers = [], hideAt = 0, demoDone = false;
 function showJarvis(m) {
   const st = m.state || "idle";
@@ -487,7 +496,7 @@ function showJarvis(m) {
     $("chat").className = "on " + mode; orbShow(true, mode);
     $("c-status").textContent = mode === "speaking" ? "Jarvis" : mode === "thinking" ? "Thinking" : "Listening";
     $("c-heard").textContent = m.heard ? "“" + m.heard + "”" : "";
-    $("c-text").textContent = m.text || "";
+    $("c-text").textContent = m.text || ""; fitChatText();
     $("pill").classList.remove("on");
     return;
   }
@@ -527,7 +536,7 @@ async function pollJarvis() {
 }
 
 tick(); setInterval(tick, 1000);
-pollJarvis(); setInterval(pollJarvis, 350); setInterval(renderTimers, 500);
+pollJarvis(); setInterval(pollJarvis, 250); setInterval(renderTimers, 500);
 loadWeather();
 loadCalendar();
 loadHealth();
