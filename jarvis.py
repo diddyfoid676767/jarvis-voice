@@ -402,23 +402,176 @@ class ClaudeVoice:
     auto-allowed for that window only.
     """
     PORT = 9333
-    SELECTORS = [
-        'button[aria-label*="voice mode" i]', 'button[aria-label*="Use voice" i]',
-        'button[aria-label*="voice" i]', '[data-testid*="voice" i]',
-        'button[aria-label*="conversation" i]', 'button[aria-label*="audio" i]',
-    ]
 
     def __init__(self):
         self.proc = None
+        self.worker = None
+        self.cmds = queue.Queue()
+        self.state = "closed"        # "closed" (window hidden, ready) or "open" (Claude voice on screen)
         self.opened_at = 0.0
-        self.ready = threading.Event()
+        self.result = threading.Event()
         self.error = None
-        self.closing = False
-        self.done = threading.Event()
+        self.closed = threading.Event()
+        self.warm_error = None
 
     @property
     def active(self):
-        return self.proc is not None and self.proc.poll() is None
+        return self.state == "open"
+
+
+    def _launch_chrome(self):
+        import subprocess
+        chrome = self._chrome()
+        if not chrome:
+            raise RuntimeError("Chrome not found")
+        self._kill_leftovers()
+        time.sleep(1)
+        profile = r"C:\Dashboard\jarvis-chrome"
+        self.proc = subprocess.Popen([
+            chrome, f"--user-data-dir={profile}", f"--remote-debugging-port={self.PORT}",
+            "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+            "--no-first-run", "--no-default-browser-check", "--disable-background-mode",
+            "--start-minimized", "--app=" + S["claudeUrl"]])
+
+    def prewarm(self):
+        """Start Claude's window hidden in the background so 'Hey Jarvis' is quick."""
+        if self.worker is None or not self.worker.is_alive():
+            self.warm_error = None
+            try:
+                self._launch_chrome()
+            except Exception as e:
+                self.warm_error = str(e)
+                log(f"Couldn't start Claude's window: {e!r}")
+                return
+            self.worker = threading.Thread(target=self._run, daemon=True)
+            self.worker.start()
+
+    def start(self):
+        """Bring Claude forward and start voice mode. Raises if it can't."""
+        if self.proc is None or self.proc.poll() is not None or self.worker is None or not self.worker.is_alive():
+            self.prewarm()
+        self.result = threading.Event()
+        self.error = None
+        self.cmds.put("open")
+        if not self.result.wait(75):
+            raise RuntimeError("Claude window took too long")
+        if self.error:
+            raise RuntimeError(self.error)
+
+    def stop(self):
+        if self.state == "open":
+            self.closed = threading.Event()
+            self.cmds.put("close")
+            self.closed.wait(20)
+
+    def _window(self, cdp, page, state):
+        """Show or hide the window: 'normal'/'maximized' to show it, 'minimized' to hide it."""
+        try:
+            sess = cdp.new_cdp_session(page)
+            wid = sess.send("Browser.getWindowForTarget")["windowId"]
+            sess.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": state}})
+        except Exception as e:
+            log(f"Window {state} problem: {str(e)[:120]}")
+
+    def _run(self):
+        """Owns the Chrome connection. Waits for open/close commands and mirrors Claude's text to the TV."""
+        from playwright.sync_api import sync_playwright
+        import urllib.request as _u
+        try:
+            with sync_playwright() as p:
+                for _ in range(30):
+                    try:
+                        _u.urlopen(f"http://127.0.0.1:{self.PORT}/json/version", timeout=1).read()
+                        break
+                    except Exception:
+                        time.sleep(1)
+                browser = None
+                for _ in range(15):
+                    try:
+                        browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{self.PORT}")
+                        break
+                    except Exception:
+                        time.sleep(1)
+                if not browser:
+                    raise RuntimeError("Couldn't talk to the Claude window (Chrome debugging port didn't answer)")
+                page = None
+                for _ in range(20):
+                    page = next((pg for c in browser.contexts for pg in c.pages if "claude.ai" in pg.url), None)
+                    if page:
+                        break
+                    time.sleep(1)
+                if page is None:
+                    raise RuntimeError("Claude window didn't open")
+                page.wait_for_load_state("domcontentloaded")
+                self._window(browser, page, "minimized")
+                log(f"Claude window is ready in the background ({page.url})")
+                shown = ("", "")
+                start_url = page.url
+                while self.proc is not None and self.proc.poll() is None:
+                    try:
+                        cmd = self.cmds.get(timeout=1.2)
+                    except queue.Empty:
+                        cmd = None
+                    if cmd == "open":
+                        try:
+                            self._window(browser, page, "maximized")
+                            page.bring_to_front()
+                            if "login" in page.url or "/logout" in page.url:
+                                raise RuntimeError("NOT_SIGNED_IN")
+                            if not page.url.startswith(S["claudeUrl"].split("?")[0]):
+                                page.goto(S["claudeUrl"])
+                                page.wait_for_load_state("domcontentloaded")
+                            self._send_persona(page)
+                            clicked = False
+                            for attempt in range(25):
+                                if self._click_voice_button(page, log_labels=(attempt in (3, 15))):
+                                    clicked = True
+                                    break
+                                time.sleep(1)
+                            if not clicked:
+                                raise RuntimeError("Couldn't find Claude's voice button")
+                            self.state = "open"
+                            self.opened_at = time.time()
+                            shown = ("", "")
+                            start_url = page.url
+                        except Exception as e:
+                            self.error = str(e)
+                            self._window(browser, page, "minimized")
+                            try:
+                                page.goto(S["claudeUrl"])
+                            except Exception:
+                                pass
+                        self.result.set()
+                    elif cmd == "close":
+                        try:
+                            if S["autoDeleteChats"]:
+                                self._delete_chat(page, start_url)
+                            page.goto(S["claudeUrl"])   # leaving the page ends voice mode
+                        except Exception as e:
+                            log(f"Close problem: {str(e)[:120]}")
+                        self.state = "closed"
+                        self._window(browser, page, "minimized")
+                        self.closed.set()
+                    elif self.state == "open":
+                        try:
+                            r = page.evaluate(self.READ_JS)
+                        except Exception:
+                            continue
+                        cur = (r.get("user", ""), r.get("ai", ""))
+                        if cur != shown and cur[1]:
+                            shown = cur
+                            text = cur[1]
+                            if len(text) > 420:
+                                text = text[:420].rsplit(" ", 1)[0] + "..."
+                            DISPLAY.show("answer", heard=cur[0][:140], title="Claude", text=text, icon="💬", seconds=45)
+        except Exception as e:
+            self.error = str(e)
+            self.warm_error = str(e)
+            log(f"Claude window problem: {e!r}")
+            self.result.set()
+        finally:
+            self.state = "closed"
+            self.closed.set()
 
     def _chrome(self):
         import shutil
@@ -442,30 +595,6 @@ class ClaudeVoice:
         except Exception as e:
             log(f"Couldn't clean up old Claude window: {e!r}")
 
-    def start(self):
-        import subprocess
-        chrome = self._chrome()
-        if not chrome:
-            raise RuntimeError("Chrome not found")
-        self._kill_leftovers()
-        time.sleep(1)
-        profile = r"C:\Dashboard\jarvis-chrome"
-        self.proc = subprocess.Popen([
-            chrome, f"--user-data-dir={profile}", f"--remote-debugging-port={self.PORT}",
-            "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
-            "--no-first-run", "--no-default-browser-check", "--disable-background-mode",
-            "--app=" + S["claudeUrl"]])
-        self.opened_at = time.time()
-        self.ready = threading.Event()
-        self.error = None
-        self.closing = False
-        self.done = threading.Event()
-        threading.Thread(target=self._drive, daemon=True).start()
-        if not self.ready.wait(60) or self.error:
-            raise RuntimeError(self.error or "Claude window took too long")
-
-    # Reads the conversation text off Claude's page so it can be shown on the TV.
-    # claude.ai's layout can change, so this tries a few ways and never crashes Jarvis.
     READ_JS = """() => {
       const pick = (sels) => { for (const s of sels) { const n = document.querySelectorAll(s); if (n.length) return n; } return []; };
       const last = (n) => n.length ? n[n.length-1].innerText.trim() : "";
@@ -473,78 +602,6 @@ class ClaudeVoice:
       const ai = pick(['.font-claude-response', '.font-claude-message', '[data-testid="assistant-message"]']);
       return { user: last(me), ai: last(ai), count: ai.length };
     }"""
-
-    def _drive(self):
-        from playwright.sync_api import sync_playwright
-        try:
-            with sync_playwright() as p:
-                browser = None
-                import urllib.request as _u
-                for _ in range(20):
-                    try:
-                        _u.urlopen(f"http://127.0.0.1:{self.PORT}/json/version", timeout=1).read()
-                        break
-                    except Exception:
-                        time.sleep(1)
-                for _ in range(15):
-                    try:
-                        browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{self.PORT}")
-                        break
-                    except Exception:
-                        time.sleep(1)
-                if not browser:
-                    raise RuntimeError("Couldn't talk to the Claude window (Chrome debugging port " + str(self.PORT) + " didn't answer)")
-                page = None
-                for _ in range(15):
-                    page = next((pg for c in browser.contexts for pg in c.pages if "claude.ai" in pg.url), None)
-                    if page:
-                        break
-                    time.sleep(1)
-                if page is None:
-                    raise RuntimeError("Claude window didn't open")
-                page.wait_for_load_state("domcontentloaded")
-                log(f"Claude window opened at {page.url}")
-                if "login" in page.url or "/logout" in page.url:
-                    raise RuntimeError("NOT_SIGNED_IN")
-                self._send_persona(page)
-                clicked = False
-                for attempt in range(20):
-                    if self._click_voice_button(page, log_labels=(attempt in (3, 12))):
-                        clicked = True
-                        break
-                    time.sleep(1)
-                if not clicked:
-                    try:
-                        labels = page.evaluate("() => [...document.querySelectorAll('button')].map(b => (b.getAttribute('aria-label')||b.innerText||'').trim()).filter(Boolean).slice(0,40)")
-                        log(f"Voice button not found. Page: {page.url}. Buttons seen: {labels}")
-                    except Exception:
-                        pass
-                    raise RuntimeError("Couldn't find Claude's voice button")
-                self.ready.set()
-
-                shown = ("", "")
-                start_url = page.url
-                while self.active and not self.closing:
-                    time.sleep(1.2)
-                    try:
-                        r = page.evaluate(self.READ_JS)
-                    except Exception:
-                        continue
-                    cur = (r.get("user", ""), r.get("ai", ""))
-                    if cur != shown and cur[1]:
-                        shown = cur
-                        text = cur[1]
-                        if len(text) > 420:
-                            text = text[:420].rsplit(" ", 1)[0] + "..."
-                        DISPLAY.show("answer", heard=cur[0][:140], title="Claude", text=text, icon="💬",
-                                     seconds=45)
-                if S["autoDeleteChats"]:
-                    self._delete_chat(page, start_url)
-        except Exception as e:
-            self.error = str(e)
-            self.ready.set()
-        finally:
-            self.done.set()
 
     PICK_JS = """(patterns) => {
       const vis = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
@@ -624,19 +681,6 @@ class ClaudeVoice:
             log(f"Deleted chat {before}")
         except Exception as e:
             log(f"Couldn't delete the chat (it stays in your history): {e!r}")
-
-    def stop(self):
-        if self.proc is not None:
-            if S["autoDeleteChats"] and self.ready.is_set() and not self.error:
-                self.closing = True
-                self.done.wait(15)
-            try:
-                self.proc.terminate()
-            except Exception:
-                pass
-            self.proc = None
-            self._kill_leftovers()
-
 
 CLAUDE = ClaudeVoice()
 
@@ -784,6 +828,8 @@ def main():
     threading.Thread(target=timer_watcher, daemon=True).start()
     threading.Thread(target=schedule_watcher, daemon=True).start()
     threading.Thread(target=update_watcher, daemon=True).start()
+    if S["claudeVoice"]:
+        CLAUDE.prewarm()   # Claude's window waits hidden in the background so "Hey Jarvis" is quick
     DISPLAY.show("idle")
 
     with sd.RawInputStream(samplerate=16000, blocksize=CHUNK, channels=1, dtype="int16",
