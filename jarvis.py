@@ -977,6 +977,8 @@ class ClaudeVoice:
                             self.last_activity = now_t + len(cur[1]) / 14.0   # allow time for it to be spoken aloud
                         if cur[0] != shown[0]: user_changed_at = now_t
                         if cur[1] != shown[1]: ai_changed_at = now_t
+                        if cur[1] and not shown[1] and r.get("dbg"):
+                            log("Reply layout (for tidy-up): " + " || ".join(r["dbg"])[:1500])
                         if cur[1] != shown[1]: self.last_ai_change = now_t
                         shown = cur
                         # "show me pictures of ..." said during a chat: put the pictures on the TV (Claude keeps talking as normal)
@@ -992,6 +994,8 @@ class ClaudeVoice:
                         else:
                             speaking_now = bool(cur[1]) and now_t < getattr(self, "last_activity", 0) + 0.5   # estimate
                         if speaking_now:
+                            self._spk_last = now_t
+                        if speaking_now or now_t - getattr(self, "_spk_last", 0) < 1.3:     # hold "speaking" through short gaps so the icon doesn't flicker
                             mode = "speaking"
                         elif user_changed_at > ai_changed_at and now_t - user_changed_at < 40:
                             mode = "thinking"
@@ -1051,7 +1055,10 @@ class ClaudeVoice:
       const last = (n) => n.length ? n[n.length-1].innerText.trim() : "";
       const me = pick(['[data-testid="user-message"]']);
       const ai = pick(['.font-claude-response', '.font-claude-message', '[data-testid="assistant-message"]']);
-      return { user: last(me), ai: last(ai), count: ai.length };
+      const node = ai.length ? ai[ai.length-1] : null;
+      const dbg = node ? [...node.querySelectorAll('*')].filter(e => e.children.length === 0 || /^(P|LI|H1|H2|H3|H4)$/.test(e.tagName)).slice(0, 14)
+        .map(e => e.tagName + '.' + String(e.className || '').slice(0, 50) + ' <' + (e.parentElement ? e.parentElement.tagName + '.' + String(e.parentElement.className || '').slice(0, 40) : '') + '> ' + (e.innerText || '').trim().slice(0, 40)) : [];
+      return { user: last(me), ai: last(ai), count: ai.length, dbg: dbg };
     }"""
 
     PICK_JS = """([patterns, preferLast]) => {
