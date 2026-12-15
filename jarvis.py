@@ -35,8 +35,8 @@ DEFAULTS = {
     "voiceRate": 0,             # -10 (slow) .. 10 (fast)
     "listenSeconds": 7,
     "showSeconds": 12,
-    "activeFrom": "07:00",        # Jarvis wakes up (and gives a morning hello)
-    "activeUntil": "21:30",       # Jarvis goes quiet for the night (timers still ring)
+    "activeFrom": "00:00",        # Jarvis wakes up (and gives a morning hello). Quiet hours are off for now: 00:00 to 24:00 = always listening.
+    "activeUntil": "24:00",       # Put "21:30" here and "07:00" above to bring back the nightly quiet hours (timers still ring)
     "morningHello": True,
     "prepareAhead": True,         # set up the next chat (intro message) in the hidden window so "Hey Jarvis" is quick
     "autoMemory": True,           # after each chat, ask Claude for lasting facts and save them to memory.txt
