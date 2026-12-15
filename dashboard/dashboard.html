@@ -84,7 +84,10 @@
   #chat.on { opacity:1; }
   #orb { width:30vh; height:30vh; margin:-2vh 0; flex:none; }
   #c-status { font-size:3vh; letter-spacing:.2em; text-transform:uppercase; color:var(--dim); }
-  #c-heard { font-size:2.8vh; color:var(--dim); max-width:78vw; min-height:3.4vh; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #c-heard { font-size:2.8vh; color:#8fd0ff; max-width:78vw; min-height:3.4vh; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #c-heard:not(:empty) { background:rgba(110,190,255,.12); border:1px solid rgba(110,190,255,.35); border-radius:3vh; padding:.7vh 2vw; }
+  #c-heard b { font-weight:600; letter-spacing:.2em; font-size:.8em; margin-right:.9vw; opacity:.85; }
+  #c-text { color:#fff3e0; }
   #c-text { font-size:5.4vh; line-height:1.32; font-weight:300; max-width:78vw; overflow:hidden; white-space:pre-line; text-wrap:balance; }
   #chat.speaking #c-status { color:var(--accent); } #chat.listening #c-status, #chat.thinking #c-status { color:var(--blue); }
   #timers { position:fixed; left:2.5vw; bottom:1.5vh; display:flex; gap:1vw; z-index:4; }
@@ -641,7 +644,7 @@ function showJarvis(m) {
     const mode = ["listening","thinking","speaking"].includes(m.mode) ? m.mode : "listening";
     $("chat").className = "on " + mode; orbShow(true, mode);
     $("c-status").textContent = mode === "speaking" ? "Jarvis" : mode === "thinking" ? "Thinking" : "Listening";
-    $("c-heard").textContent = m.heard ? "“" + m.heard + "”" : "";
+    $("c-heard").innerHTML = m.heard ? "<b>YOU</b>“" + esc(m.heard) + "”" : "";
     setChatText(m.text || "");
     $("pill").classList.remove("on");
     $("answer").classList.remove("on"); hideAt = 0;   // no old card on top of the talk screen
