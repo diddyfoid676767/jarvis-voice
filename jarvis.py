@@ -58,6 +58,7 @@ DEFAULTS = {
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
     "claudeVoice": True,          # hand bigger questions to Claude's voice mode (no API key needed)
     "claudeUrl": "https://claude.ai/new",   # a brand-new chat every time (voice mode needs the normal Claude chat page)
+    "claudeWindow": "offscreen",  # where Claude's window sits during a chat: "offscreen" (the TV shows the dashboard), "maximized" (old behaviour)
     "claudeMaxMinutes": 15,       # Claude's window closes by itself after this long
     "chromePath": "",             # leave empty to find Chrome automatically
 }
@@ -159,12 +160,12 @@ class Display:
         self.timers = []  # list of dicts {label, endsAt(datetime)}
         threading.Thread(target=self._sender, daemon=True).start()
 
-    def show(self, state, heard="", title="", text="", icon="", seconds=None):
+    def show(self, state, heard="", title="", text="", icon="", seconds=None, mode=""):
         with self.lock:
             self.id += 1
             self.latest = {
                 "id": self.id, "state": state, "heard": heard, "title": title,
-                "text": text, "icon": icon,
+                "text": text, "icon": icon, "mode": mode,   # mode: only used by state "chat" (listening / thinking / speaking)
                 "showSeconds": seconds or S["showSeconds"],
                 "timers": [{"label": t["label"], "endsAt": t["endsAt"].isoformat(timespec="seconds")}
                            for t in self.timers],
@@ -569,6 +570,8 @@ class ClaudeVoice:
             chrome, f"--user-data-dir={profile}", f"--remote-debugging-port={self.PORT}",
             "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
             "--no-first-run", "--no-default-browser-check", "--disable-background-mode",
+            "--disable-features=CalculateNativeWinOcclusion", "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
             "--start-minimized", "--test-type", "--app=" + S["claudeUrl"]])
 
     def prewarm(self):
@@ -607,6 +610,11 @@ class ClaudeVoice:
         try:
             sess = page.context.new_cdp_session(page)
             wid = sess.send("Browser.getWindowForTarget")["windowId"]
+            if state == "offscreen":   # a normal window parked beyond the screen edge, so the TV keeps showing the dashboard
+                sess.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+                time.sleep(0.3)
+                sess.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"left": -3400, "top": 0, "width": 1280, "height": 820}})
+                return
             if state in ("maximized", "fullscreen"):
                 sess.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
                 time.sleep(0.3)
@@ -649,6 +657,7 @@ class ClaudeVoice:
                 self._sweep_leftovers(page)
                 self._prepare(page)
                 shown = ("", "")
+                sent = None; ai_changed_at = 0.0; user_changed_at = 0.0
                 start_url = page.url
                 while self.proc is not None and self.proc.poll() is None:
                     try:
@@ -658,8 +667,9 @@ class ClaudeVoice:
                     if cmd == "open":
                         try:
                             log("Opening Claude's window")
-                            self._window(browser, page, "maximized")
-                            page.bring_to_front()
+                            self._window(browser, page, "offscreen" if S["claudeWindow"] == "offscreen" else "maximized")
+                            if S["claudeWindow"] != "offscreen":
+                                page.bring_to_front()
                             if "login" in page.url or "/logout" in page.url:
                                 raise RuntimeError("NOT_SIGNED_IN")
                             used_prepared = bool(self.prepared) and "/chat/" in page.url
@@ -702,7 +712,9 @@ class ClaudeVoice:
                             self.state = "open"
                             self.opened_at = time.time()
                             shown = ("", "")
+                            sent = None; ai_changed_at = 0.0; user_changed_at = 0.0
                             start_url = page.url
+                            DISPLAY.show("chat", mode="listening")
                         except Exception as e:
                             self.error = str(e)
                             self._window(browser, page, "minimized")
@@ -743,13 +755,27 @@ class ClaudeVoice:
                         except Exception:
                             continue
                         cur = (r.get("user", ""), r.get("ai", ""))
+                        now_t = time.time()
                         if cur != shown and cur[1]:
-                            shown = cur
-                            self.last_activity = time.time() + len(cur[1]) / 14.0   # allow time for it to be spoken aloud
-                            text = cur[1]
-                            if len(text) > 420:
-                                text = text[:420].rsplit(" ", 1)[0] + "..."
-                            DISPLAY.show("answer", heard=cur[0][:140], title="Claude", text=text, icon="💬", seconds=45)
+                            self.last_activity = now_t + len(cur[1]) / 14.0   # allow time for it to be spoken aloud
+                        if cur[0] != shown[0]: user_changed_at = now_t
+                        if cur[1] != shown[1]: ai_changed_at = now_t
+                        shown = cur
+                        # What the TV shows: you talking (listening), Claude working (thinking), Claude talking (speaking)
+                        if user_changed_at > ai_changed_at and now_t - user_changed_at < 40:
+                            mode = "thinking"
+                        elif cur[1] and now_t < getattr(self, "last_activity", 0) + 0.5:
+                            mode = "speaking"
+                        else:
+                            mode = "listening"
+                        text = cur[1]
+                        if len(text) > 420:
+                            text = text[:420].rsplit(" ", 1)[0] + "..."
+                        heard_txt = "" if cur[0].startswith("You are Jarvis") else cur[0][:140]   # don't show the hidden intro message
+                        view = (mode, heard_txt, text)
+                        if view != sent:
+                            sent = view
+                            DISPLAY.show("chat", heard=view[1], text=view[2], mode=mode)
         except Exception as e:
             self.error = str(e)
             self.warm_error = str(e)
