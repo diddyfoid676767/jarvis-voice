@@ -552,6 +552,39 @@ def clean_reply(text):
     return "\n".join(out).strip()
 
 
+def _win_tidy(hide_claude=True, refocus=True):
+    """Keeps the TV dashboard on top and fullscreen: hides Claude's helper window from the taskbar and hands focus back
+    to the dashboard, so the taskbar never pops up when Jarvis opens or closes Claude's window."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        found = {"dash": None, "claude": []}
+        def cb(h, _):
+            if not u.IsWindowVisible(h) and not u.IsIconic(h):
+                return True
+            n = u.GetWindowTextLengthW(h)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1); u.GetWindowTextW(h, buf, n + 1)
+            t = buf.value
+            if "Bedroom TV dashboard" in t:
+                found["dash"] = h
+            elif t.startswith("Claude") or t.endswith("- Claude"):
+                found["claude"].append(h)
+            return True
+        u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(cb), 0)
+        if hide_claude:
+            GWL_EXSTYLE, TOOL, APP, NOACT = -20, 0x80, 0x40000, 0x08000000
+            for h in found["claude"]:
+                st = u.GetWindowLongW(h, GWL_EXSTYLE)
+                u.SetWindowLongW(h, GWL_EXSTYLE, (st | TOOL | NOACT) & ~APP)   # no taskbar button, never takes focus
+        if refocus and found["dash"]:
+            u.keybd_event(0x12, 0, 0, 0); u.keybd_event(0x12, 0, 2, 0)          # lets Windows allow the focus switch
+            u.SetForegroundWindow(found["dash"])
+    except Exception as e:
+        log(f"Window tidy problem: {e!r}")
+
 class ClaudeVoice:
     """Opens Claude's voice mode in its own Chrome window, hands-free.
 
@@ -685,6 +718,11 @@ class ClaudeVoice:
             self.closed.wait(20)
 
     def _window(self, cdp, page, state):
+        self._window_inner(cdp, page, state)
+        if os.name == "nt":
+            _win_tidy()      # dashboard back in front, taskbar tucked away
+
+    def _window_inner(self, cdp, page, state):
         """Show or hide the window: 'normal'/'maximized' to show it, 'minimized' to hide it."""
         try:
             sess = page.context.new_cdp_session(page)
@@ -749,6 +787,9 @@ class ClaudeVoice:
                             self._window(browser, page, "offscreen" if S["claudeWindow"] == "offscreen" else "maximized")
                             if S["claudeWindow"] != "offscreen":
                                 page.bring_to_front()
+                            else:
+                                for _d in (0, .3, .8):          # keep the dashboard in front and the taskbar hidden
+                                    time.sleep(_d); _win_tidy()
                             if "login" in page.url or "/logout" in page.url:
                                 raise RuntimeError("NOT_SIGNED_IN")
                             used_prepared = bool(self.prepared) and "/chat/" in page.url
