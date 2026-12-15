@@ -11,6 +11,5 @@
   "activeFrom": "07:00",
   "activeUntil": "21:30",
   "morningHello": true,
-  "autoDeleteChats": true,
   "alwaysClaude": true
 }

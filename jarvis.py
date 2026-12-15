@@ -39,7 +39,7 @@ DEFAULTS = {
     "activeUntil": "21:30",       # Jarvis goes quiet for the night (timers still ring)
     "morningHello": True,
     "autoMemory": True,           # after each chat, ask Claude for lasting facts and save them to memory.txt
-    "autoDeleteChats": True,      # delete the chat Jarvis opened when it closes (best effort; if it fails the chat just stays in history)
+    "deleteChats": True,          # delete the chat Jarvis opened when it closes (best effort; if it fails the chat just stays in history)
     "persona": ("You are Jarvis, Eli's voice assistant on a TV in their bedroom in Yarraville, Melbourne. "
                 "Eli is a student at Westbourne Grammar School starting Year 12 (VCE) in 2027. "
                 "Eli talks out loud and you reply out loud: keep answers to one to three plain spoken sentences, "
@@ -574,6 +574,9 @@ class ClaudeVoice:
         try:
             sess = page.context.new_cdp_session(page)
             wid = sess.send("Browser.getWindowForTarget")["windowId"]
+            if state in ("maximized", "fullscreen"):
+                sess.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+                time.sleep(0.3)
             sess.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": state}})
         except Exception as e:
             log(f"Window {state} problem: {str(e)[:120]}")
@@ -675,7 +678,7 @@ class ClaudeVoice:
                         try:
                             if S["autoMemory"]:
                                 transcript = page.evaluate(self.TRANSCRIPT_JS) or ""
-                            if S["autoDeleteChats"]:
+                            if S["deleteChats"]:
                                 deleted = self._delete_chat(page, start_url)
                             page.goto(S["claudeUrl"])   # leaving the page ends voice mode
                         except Exception as e:
@@ -757,25 +760,7 @@ class ClaudeVoice:
       if (chosen) chosen.setAttribute('data-jarvis-pick', '1');
       return { found: !!chosen, picked: chosen ? label(chosen).slice(0, 80) : '', labels: btns.map(label).filter(Boolean).slice(0, 60) };
     }"""
-    PATTERNS = [["voice mode", None], ["use voice|start voice|voice conversation|voice chat", "dictat"],
-                ["voice", "dictat|microphone|mic\\b"], ["waveform|sound wave|audio|speak|talk", "dictat|microphone"]]
-
-    PLUS_JS = """() => {
-      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
-      const tabs = [...document.querySelectorAll('button, [role="tab"], a, div, span')].filter(e =>
-        vis(e) && e.children.length < 4 && (e.innerText || '').trim().replace(/\\s*\\d+$/, '') === 'Context');
-      if (!tabs.length) return false;
-      const c = tabs[tabs.length - 1].getBoundingClientRect();
-      const cy = c.top + c.height / 2;
-      const cands = [...document.querySelectorAll('button, [role="button"]')].filter(b => {
-        const r = b.getBoundingClientRect();
-        return vis(b) && !(b.innerText || '').trim() && r.left >= c.right - 4 && Math.abs(r.top + r.height / 2 - cy) < 24;
-      }).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-      document.querySelectorAll('[data-jarvis-pick]').forEach(e => e.removeAttribute('data-jarvis-pick'));
-      if (!cands.length) return false;
-      cands[0].setAttribute('data-jarvis-pick', '1');
-      return true;
-    }"""
+    PATTERNS = [["voice-mode-button|voice mode", "options for|dictat"], ["use voice|start voice|voice conversation", "options for|dictat"]]
 
     def _new_thread(self, page):
         """Starts a fresh thread in the project (best effort) so each voice chat is its own thread."""
@@ -805,7 +790,8 @@ class ClaudeVoice:
         btns = [...root.querySelectorAll('button, [role="button"]')].filter(b => vis(b));
         if (btns.length >= 3) break;
       }
-      const icons = btns.filter(b => !(b.innerText || '').trim());
+      const bad = /stop|send|dictat|microphone|attach|add files|model|permission|options|copy|retry|edit|share|panel/i;
+      const icons = btns.filter(b => !(b.innerText || '').trim() && !bad.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || '')));
       icons.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
       document.querySelectorAll('[data-jarvis-pick]').forEach(e => e.removeAttribute('data-jarvis-pick'));
       if (!icons.length) return false;
@@ -860,15 +846,19 @@ class ClaudeVoice:
     def _extract_memory(self, page, transcript):
         """Opens a hidden text chat, asks Claude for lasting facts from the transcript, saves them, deletes that chat."""
         try:
-            transcript = transcript.strip()
+            lines = [ln for ln in transcript.splitlines()
+                     if not ln.startswith("Eli: You are Jarvis") and not ln.strip().startswith("Jarvis: At your service")]
+            transcript = "\n".join(lines).strip()
             if len(transcript) < 150:
                 return
+            known = load_memory()
             transcript = transcript[-5000:].replace("\n", " | ")
             prompt = ("Below is a transcript of a voice chat between me (Eli) and you (Jarvis). Pick out at most 3 short, "
                       "lasting facts about me that would be useful to remember in future chats (preferences, plans, dates, "
                       "people, interests, goals). Ignore small talk, one-off questions, and anything sensitive such as "
                       "passwords, money, health or other private details. Reply with each fact on its own line starting "
-                      "with 'NOTE: '. If nothing is worth remembering, reply with exactly 'NOTE: NONE'. Transcript: " + transcript)
+                      "with 'NOTE: '. Skip anything already known: [" + known + "] and anything about how you should talk or behave. "
+                      "If nothing is worth remembering, reply with exactly 'NOTE: NONE'. Transcript: " + transcript)
             page.goto("https://claude.ai/new")
             page.wait_for_load_state("domcontentloaded")
             if not self._type_and_send(page, prompt):
@@ -891,7 +881,7 @@ class ClaudeVoice:
                 log(f"Memory: saved {len(added)} new note(s): {added}")
             else:
                 log("Memory: nothing worth saving this time")
-            if S["autoDeleteChats"] and not self._delete_chat(page, page.url):
+            if S["deleteChats"] and not self._delete_chat(page, page.url):
                 self.memory_paused = True   # don't let hidden memory chats pile up if they can't be deleted
                 log("Memory chat couldn't be deleted, so automatic memory is paused until Jarvis restarts")
         except Exception as e:

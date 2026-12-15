@@ -20,7 +20,7 @@ HEY JARVIS: SETUP AND TESTING
    Hours: Jarvis is awake 07:00-21:30 (change activeFrom / activeUntil), says good morning with the weather, and sleeps overnight. Timers still ring.
    To close a Claude chat by voice, say "end chat", "close chat", "stop chat" or "that is all" (change them with endPhrases).
    Updates: Jarvis checks GitHub every 5 minutes and at start-up, and installs new versions by itself (not while a Claude chat is open). Desktop button "Update Jarvis" does it on demand.
-   Optional: set "autoDeleteChats": true to delete the Claude chat after each session (untested; if it fails, the chat just stays in your history).
+   Optional: set "deleteChats": true to delete the Claude chat after each session (untested; if it fails, the chat just stays in your history).
    Project memory: set "claudeUrl" to your Jarvis project's new-chat address from claude.ai.
 5. Too many false wake-ups? Raise wakeThreshold to 0.7. Not waking? Lower to 0.35.
 
