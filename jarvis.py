@@ -214,13 +214,18 @@ class Voice:
                 if want and want in n.lower():
                     pick = i
                     break
-            if pick is None and not want:
-                for pref in ("george", "ryan", "james", "en-gb", "united kingdom", "english (australia)"):
+            if pick is None:
+                if want:
+                    log(f"Voice '{S['voice']}' isn't installed here")
+                for pref in ("george", "ryan", "james", "richard", "david", "mark", "guy", "male", "en-gb", "united kingdom"):
                     pick = next((i for i, n in enumerate(names) if pref in n.lower()), None)
                     if pick is not None:
                         break
             if pick is not None:
                 v.Voice = voices[pick]
+            if not getattr(Voice, "_logged", False):
+                Voice._logged = True
+                log(f"Voices on this laptop: {names}. Using: {names[pick] if pick is not None else 'default'}")
             v.Rate = int(S["voiceRate"])
         except Exception as e:
             log(f"Voice choice: {e}")
