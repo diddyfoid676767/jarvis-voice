@@ -25,14 +25,17 @@ $script:jarvis = '{"id":0,"state":"idle","timers":[]}'   # latest message from J
 
 function Log($msg) { "$(Get-Date -Format s)  $msg" | Add-Content -Path $LogFile }
 
-# Garmin rejects .NET's older secure-connection method ("Could not create SSL/TLS secure channel"),
-# so Garmin calls go through Windows' own curl.exe. The key is passed on stdin, never on a command line.
+# Windows' built-in secure-connection code (used by PowerShell and curl.exe) gets rejected by Garmin
+# ("Could not create SSL/TLS secure channel"). So Garmin calls go through the Python that Jarvis already
+# installed, which brings its own. The key is passed on stdin, never on a command line.
 function CurlCall([string]$Method, [string]$Url, [string]$Auth) {
-  $cfg = "header = `"Authorization: $Auth`"`nheader = `"Accept: */*`"`n"
-  if ($Method -eq "POST") { $cfg += "header = `"Content-Length: 0`"`n" }
-  $out = $cfg | & curl.exe -sS -K - -X $Method --max-time 30 -w "`n%{http_code}" $Url 2>&1
+  $py = "C:\Dashboard\jarvis\venv\Scripts\python.exe"; $fetch = Join-Path $PSScriptRoot "garmin-fetch.py"
+  if (-not (Test-Path $py))    { throw "HTTP 0 Python for Jarvis isn't installed yet (run JARVIS-SETUP first)" }
+  if (-not (Test-Path $fetch)) { throw "HTTP 0 garmin-fetch.py is missing (run UPDATE-JARVIS-NOW)" }
+  $req = @{ method = $Method; url = $Url; auth = $Auth } | ConvertTo-Json -Compress
+  $out = $req | & $py $fetch 2>&1
   $lines = @($out | ForEach-Object { "$_" })
-  $code = 0; if ($lines.Count -and $lines[-1] -match '^\d{3}$') { $code = [int]$lines[-1]; $lines = $lines[0..($lines.Count - 2)] }
+  $code = 0; if ($lines.Count -and $lines[-1] -match '^\d{1,3}$') { $code = [int]$lines[-1]; $lines = if ($lines.Count -gt 1) { $lines[0..($lines.Count - 2)] } else { @() } }
   $body = ($lines -join "`n")
   if ($code -eq 0) { throw "HTTP 0 $($body.Substring(0, [math]::Min(200, $body.Length)))" }
   if ($code -ge 400) { throw "HTTP $code $($body.Substring(0, [math]::Min(200, $body.Length)))" }
