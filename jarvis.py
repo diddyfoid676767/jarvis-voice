@@ -55,6 +55,7 @@ DEFAULTS = {
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "laptopControl": True,        # "on the laptop, ..." hands tasks to Claude Code on this laptop (needs it installed + signed in)
     "controlMaxMinutes": 10,
+    "spotifyInPanel": True,       # songs play in the dashboard's player panel (needs the Spotify keys set up); False = the Spotify app
     "wakeGreeting": False,         # Jarvis says a different greeting with your name each time
     "wakeChime": True,            # the sound when it hears "Hey Jarvis"
     "chimeVolume": 0.85,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
@@ -161,6 +162,7 @@ class Display:
         self.latest = None
         self.wake = threading.Event()
         self.timers = []  # list of dicts {label, endsAt(datetime)}
+        self.panel = {"id": int(time.time()), "kind": "none", "uri": "", "url": "", "title": "", "command": "close"}
         threading.Thread(target=self._sender, daemon=True).start()
 
     def show(self, state, heard="", title="", text="", icon="", seconds=None, mode="", images=None, control=None):
@@ -170,10 +172,25 @@ class Display:
                 "id": self.id, "state": state, "heard": heard, "title": title,
                 "text": text, "icon": icon, "mode": mode, "images": images or [], "control": control or "",   # mode: only used by state "chat" (listening / thinking / speaking)
                 "showSeconds": seconds or S["showSeconds"],
+                "panel": dict(self.panel),    # the player panel on the dashboard; it only reacts when panel.id changes
                 "timers": [{"label": t["label"], "endsAt": t["endsAt"].isoformat(timespec="seconds")}
                            for t in self.timers],
             }
         self.wake.set()
+
+    def set_panel(self, command, kind="", uri="", url="", title=""):
+        """Tells the dashboard's player panel what to do: open / playpause / next / prev / volup / voldown / mute / close."""
+        with self.lock:
+            self.panel = {"id": self.panel["id"] + 1, "kind": kind or self.panel.get("kind", "none"), "uri": uri, "url": url,
+                          "title": title, "command": command}
+            if command == "close":
+                self.panel["kind"] = "none"
+            self.id += 1
+            base = self.latest or {"state": "idle", "heard": "", "title": "", "text": "", "icon": "", "mode": "", "images": [],
+                                   "control": "", "showSeconds": S["showSeconds"], "timers": []}
+            self.latest = {**base, "id": self.id, "panel": dict(self.panel)}
+        self.wake.set()
+        log(f"Panel: {command} {kind} {uri or url}".strip())
 
     def _sender(self):
         url = S["helperUrl"].rstrip("/") + "/jarvis"
@@ -1581,9 +1598,16 @@ def _spotify_token():
     if _SPOTIFY_TOKEN[0] and time.time() < _SPOTIFY_TOKEN[1] - 60:
         return _SPOTIFY_TOKEN[0]
     path = os.path.join(HERE, "spotify-keys.json")
-    if not os.path.exists(path):
+    alt = os.path.join(os.path.dirname(HERE), "spotify-key.txt")      # C:\\Dashboard\\spotify-key.txt: client id on line 1, secret on line 2
+    if os.path.exists(path):
+        k = json.load(open(path))
+    elif os.path.exists(alt):
+        ln = [x.strip() for x in open(alt, encoding="utf-8-sig").read().splitlines() if x.strip()]
+        if len(ln) < 2:
+            return None
+        k = {"clientId": ln[0], "clientSecret": ln[1]}
+    else:
         return None
-    k = json.load(open(path))
     cred = base64.b64encode(f"{k['clientId']}:{k['clientSecret']}".encode()).decode()
     req = urllib.request.Request("https://accounts.spotify.com/api/token", data=b"grant_type=client_credentials",
                                  headers={"Authorization": "Basic " + cred, "Content-Type": "application/x-www-form-urlencoded"})
@@ -1627,6 +1651,10 @@ def play_spotify(query):
         except Exception as e:
             log(f"Spotify lookup problem ({str(e)[:80]}); falling back to search")
         if uri:
+            if S.get("spotifyInPanel", True):
+                DISPLAY.set_panel("open", kind="spotify", uri=uri, title=query)
+                log(f"Playing {uri} in the dashboard player")
+                return True
             os.startfile(uri + ":play")
             log(f"Playing {uri} on Spotify")
             return True
@@ -1765,10 +1793,16 @@ def run_voice_command(said):
     if m and S.get("laptopControl", True):
         return "control" if CONTROL.start(m.group(1).strip()) else None
     if re.search(BACK_RE, t):
-        close_tv_page(); DISPLAY.show("idle")
+        close_tv_page()
+        if DISPLAY.panel.get("kind") != "none":
+            DISPLAY.set_panel("close")
+        DISPLAY.show("idle")
         return "back"
     for pat, key, n in MEDIA_RE:
         if re.search(pat, t):
+            if DISPLAY.panel.get("kind") == "spotify" and DISPLAY.panel.get("command") != "close" and key in ("playpause", "next", "prev"):
+                DISPLAY.set_panel(key)      # the player on the dashboard handles it (next/prev may be ignored by the page)
+                return key
             return key if press_media(key, n) else None
     m = re.search(SPOTIFY_RE, t)
     if m:
@@ -1779,7 +1813,11 @@ def run_voice_command(said):
     if m and not re.search(SHOW_SKIP, m.group(1)):
         what = m.group(1).strip()
         if what and what not in ("it", "that", "this"):
-            return "tv" if open_on_tv(tv_url(what)) else None
+            url = tv_url(what)
+            if re.match(r"^https://(www\.)?(youtube\.com/watch|youtu\.be/)", url):
+                DISPLAY.set_panel("open", kind="youtube", url=url, title=what)
+                return "tv"
+            return "tv" if open_on_tv(url) else None
     return None
 
 
