@@ -9,17 +9,18 @@
   :root { color-scheme:dark; --bg:#0b0e14; --card:#141a24; --tile:#1b2331; --line:#222b3a; --text:#f2f4f8; --dim:#8b95a7; --accent:#ffb454; --blue:#6cb6ff; }
   * { box-sizing:border-box; margin:0; min-width:0; }
   html,body { height:100%; background:var(--bg); color:var(--text); font-family:"Segoe UI",system-ui,sans-serif; overflow:hidden; cursor:none; }
-  .grid { height:100vh; display:grid; gap:2vh 2vw; padding:3vh 2.5vw; transition:opacity 3s;
-          grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
-          grid-template-areas:"clock weather" "today overview"; }
+  .grid { height:100vh; display:grid; gap:2vw; padding:3vh 2.5vw; transition:opacity 3s; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); }
+  .col { display:flex; flex-direction:column; gap:2vh; min-height:0; }
   body.night .grid { opacity:var(--night, .45); }
   .card { background:var(--card); border-radius:2vh; padding:2.4vh 2vw; overflow:hidden; }
   .label { font-size:2.2vh; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin-bottom:1.5vh; }
-  #clock-card { grid-area:clock; display:flex; flex-direction:column; justify-content:center; }
-  #time { font-size:18vh; font-weight:200; line-height:1; font-variant-numeric:tabular-nums; }
+  #clock-card { flex:none; }
+  #time { font-size:16vh; font-weight:200; line-height:1; font-variant-numeric:tabular-nums; }
   #time small { font-size:6vh; color:var(--dim); margin-left:1vw; }
   #date { font-size:4.5vh; color:var(--accent); margin-top:1vh; }
-  #weather-card { grid-area:weather; }
+  #weather-card { flex:none; }
+  #sun { display:flex; justify-content:space-around; margin-top:1.6vh; font-size:2.8vh; color:var(--dim); }
+  #sun b { color:var(--accent); font-weight:500; margin-left:.6vw; }
   #wnow { display:flex; align-items:center; gap:2vw; }
   #wicon { font-size:10vh; line-height:1; }
   #wtemp { font-size:11vh; font-weight:200; line-height:1; }
@@ -28,8 +29,8 @@
   .day { background:var(--tile); border-radius:1.5vh; padding:1.2vh 1vw; text-align:center; }
   .day .d { font-size:2.6vh; color:var(--dim); } .day .i { font-size:5vh; margin:.3vh 0; }
   .day .t { font-size:3.2vh; } .day .t span { color:var(--dim); } .day .r { font-size:2.4vh; color:var(--blue); margin-top:.5vh; }
-  #today-card { grid-area:today; display:flex; flex-direction:column; }
-  #timetable { flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center;
+  #today-card { flex:1; min-height:0; display:flex; flex-direction:column; }
+  #timetable { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center;
                border:.4vh dashed #2c3648; border-radius:1.5vh; color:var(--dim); font-size:3.4vh; padding:2vh; }
   #timetable small { font-size:2.4vh; margin-top:1vh; }
   #timetable.full { border-color:transparent; align-items:stretch; justify-content:flex-start; color:var(--text); }
@@ -41,13 +42,14 @@
   .dayhead { font-size:2.2vh; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin:1.4vh 0 .2vh; text-align:left; }
   .lesson.small { font-size:2.6vh; padding:.3vh 0; }
   .lesson.small .when { width:11vw; }
-  #overview-card { grid-area:overview; }
+  #overview-card { flex:1; min-height:0; display:flex; flex-direction:column; }
+  #overview-card .watch { margin-top:auto; }
   #greeting { font-size:4vh; margin-bottom:1vh; }
   .row { display:flex; justify-content:space-between; gap:1vw; font-size:3vh; padding:.6vh 0; border-top:1px solid var(--line); }
   .row b { color:var(--accent); font-weight:500; } .row em { color:var(--dim); font-style:normal; font-size:2.8vh; margin-left:1vw; }
   .watch { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1vw; margin-top:1.5vh; }
-  .watch div { background:var(--tile); border-radius:1.5vh; padding:1.5vh 1vw; text-align:center; font-size:2.4vh; color:var(--dim); }
-  .watch b { display:block; font-size:4vh; color:var(--text); font-weight:400; }
+  .watch div { background:var(--tile); border-radius:1.5vh; padding:1.8vh 1vw; text-align:center; font-size:2.4vh; color:var(--dim); }
+  .watch b { display:block; font-size:4.6vh; color:var(--text); font-weight:400; }
   #status { position:fixed; right:1vw; bottom:.5vh; font-size:1.6vh; color:#4a5568; }
   /* gentle motion; the slow drift also protects the TV from screen burn-in */
   body { background:linear-gradient(135deg,#0b0e14,#101827,#0b0e14); background-size:300% 300%; animation:drift 90s ease-in-out infinite; }
@@ -90,17 +92,20 @@
 </head>
 <body>
 <div class="grid">
+ <div class="col">
   <div class="card" id="clock-card"><div id="time"></div><div id="date"></div></div>
-
-  <div class="card" id="weather-card">
-    <div class="label" id="wplace">Weather</div>
-    <div id="wnow"><div id="wicon">…</div><div><div id="wtemp">--°</div><div id="wdesc">Loading…</div><div id="wfeel"></div></div></div>
-    <div id="forecast"></div>
-  </div>
 
   <div class="card" id="today-card">
     <div class="label">Today</div>
     <div id="timetable">Timetable coming soon<small>Classes will show here once the school schedule is added</small></div>
+  </div>
+ </div>
+ <div class="col">
+  <div class="card" id="weather-card">
+    <div class="label" id="wplace">Weather</div>
+    <div id="wnow"><div id="wicon">…</div><div><div id="wtemp">--°</div><div id="wdesc">Loading…</div><div id="wfeel"></div></div></div>
+    <div id="forecast"></div>
+    <div id="sun"></div>
   </div>
 
   <div class="card" id="overview-card">
@@ -110,6 +115,7 @@
     <div class="row"><span>Wind-down</span><span><b id="wind"></b><em id="wind-in"></em></span></div>
     <div class="watch" title="Garmin"><div>Steps<b id="steps">--</b></div><div>Sleep<b id="sleep">--</b></div><div>Heart rate<b id="hr">--</b></div></div>
   </div>
+ </div>
 </div>
 <div id="status"></div>
 <div id="pill"></div>
@@ -187,13 +193,14 @@ let haveWeather = false;
 async function loadWeather() {
   try {
     const u = "https://api.open-meteo.com/v1/forecast?latitude="+CONFIG.latitude+"&longitude="+CONFIG.longitude+
-      "&current=temperature_2m,apparent_temperature,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"+
+      "&current=temperature_2m,apparent_temperature,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"+
       "&timezone="+encodeURIComponent(CONFIG.timezone)+"&forecast_days=5";
     const r = await fetch(u); if (!r.ok) throw new Error(r.status);
     const d = await r.json();
     const days = d.daily.time.slice(1,5).map((day,i)=>[
       new Date(day+"T12:00:00").toLocaleDateString("en-AU",{weekday:"short"}), WMO(d.daily.weather_code[i+1])[0],
       d.daily.temperature_2m_max[i+1], d.daily.temperature_2m_min[i+1], d.daily.precipitation_probability_max[i+1] ?? 0]);
+    showSun(d.daily.sunrise[0], d.daily.sunset[0]);
     showWeather(CONFIG.placeName, d.current.weather_code, d.current.temperature_2m, d.current.apparent_temperature, days);
     haveWeather = true;
     $("status").textContent = "Weather updated " + new Date().toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit"});
@@ -201,6 +208,7 @@ async function loadWeather() {
   } catch (e) {
     if (!haveWeather && location.protocol !== "file:") {
       // Preview only: this hosted preview can't reach the internet, so show sample weather.
+      showSun("2026-12-15T05:56", "2026-12-15T20:19");
       showWeather(CONFIG.placeName+" (sample)", 2, 24, 23, [["Wed","☀️",29,16,5],["Thu","🌧️",21,14,70],["Fri","⛅",23,13,20],["Sat","☀️",27,15,0]]);
       $("status").textContent = "Preview with sample weather";
       return;
@@ -210,6 +218,8 @@ async function loadWeather() {
     setTimeout(loadWeather, 2*60000); // try again in 2 minutes
   }
 }
+const sunTime = iso => new Date(iso).toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit",hour12:true}).replace(/\s/g," ").toLowerCase();
+function showSun(rise, set) { $("sun").innerHTML = `<span>🌅 Sunrise<b>${esc(sunTime(rise))}</b></span><span>🌇 Sunset<b>${esc(sunTime(set))}</b></span>`; }
 function showWeather(place, code, temp, feels, days) {
   const [ic,desc] = WMO(code);
   $("wplace").textContent = "Weather · " + place;
@@ -360,20 +370,23 @@ function renderTimetable(force) {
   }
   const hm = nowHM();
   const left = calendarDay(0).filter(l => l.allDay || l.end >= hm);          // only what's still to come (or happening now)
-  const MAX = 5, shown = left.slice(0, MAX), hidden = left.length - shown.length;
+  const MAX = 7, shown = left.slice(0, MAX), hidden = left.length - shown.length;
   let html = shown.length ? shown.map(l => lessonHtml(l, true)).join("") : "Nothing else today 🎉";
   if (hidden > 0) html += `<div class="dayhead" style="margin-top:.6vh">+ ${hidden} more later</div>`;
   let more = "";
-  if (shown.length <= 4) {
+  if (shown.length <= 5) {
     let used = 0;
-    for (let i = 1; i <= CONFIG.calendarDaysAhead && used < 2; i++) {
+    for (let i = 1; i <= CONFIG.calendarDaysAhead && used < 3; i++) {
       const ev = calendarDay(i); if (!ev.length) continue; used++;
       const name = i === 1 ? "Tomorrow" : new Date(dayStr(i)+"T12:00:00").toLocaleDateString("en-AU",{weekday:"long"});
-      more += `<div class="dayhead">${esc(name)}</div>` + ev.slice(0, 2).map(l => lessonHtml(l, false, true)).join("");
+      more += `<div class="dayhead">${esc(name)}</div>` + ev.slice(0, 3).map(l => lessonHtml(l, false, true)).join("");
     }
   }
   box.className = "full";
   box.innerHTML = html + (more ? `<div class="dayhead" style="margin-top:1.4vh">Coming up</div>` + more : "");
+  // never overflow the card: drop items from the end until everything left fits (and no lonely heading is left behind)
+  while (box.scrollHeight > box.clientHeight + 1 && box.lastElementChild) box.removeChild(box.lastElementChild);
+  while (box.lastElementChild && box.lastElementChild.classList.contains("dayhead")) box.removeChild(box.lastElementChild);
 }
 function highlightLesson(n) {
   renderTimetable();
