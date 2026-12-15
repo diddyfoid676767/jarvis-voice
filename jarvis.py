@@ -53,6 +53,8 @@ DEFAULTS = {
     "endPhrases": ["goodbye for now"],   # say this to close Claude's chat (fixed in the code, whatever the settings file says)
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
+    "laptopControl": True,        # "on the laptop, ..." hands tasks to Claude Code on this laptop (needs it installed + signed in)
+    "controlMaxMinutes": 10,
     "wakeGreeting": False,         # Jarvis says a different greeting with your name each time
     "wakeChime": True,            # the sound when it hears "Hey Jarvis"
     "chimeVolume": 0.85,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
@@ -1566,10 +1568,118 @@ def play_spotify(query):
             return False
 
 
+
+# ---- laptop control: hands a spoken task to Claude Code on this laptop (signed in locally, no keys anywhere in Jarvis)
+CONTROL_RE = (r"^(?:jarvis[, ]+)?(?:(?:on|using|with)\s+(?:the\s+|my\s+)?(?:laptop|computer|pc)[, ]+(?:please[, ]+)?|"
+              r"(?:laptop|computer)[, ]+(?:please[, ]+)?|control\s+(?:the\s+|my\s+)?(?:laptop|computer|pc)(?:\s+and|\s+to|[, ]+)\s*)(.{4,})$")
+STOP_RE = r"^(?:jarvis[, ]+)?(?:please[, ]+)?(?:stop|cancel|abort|halt)(?:\s+(?:that|it|everything|now|the laptop|controlling|please))*$"
+CONTROL_RULES = (
+    "You are controlling Eli's Windows laptop because Eli asked out loud, and the screen is a TV in their bedroom. "
+    "Do the task directly with the shell (PowerShell is fine), then reply with ONE or TWO plain sentences saying what you did. "
+    "Hard rules: never type, read, show, store or save passwords, API keys, tokens, card numbers or secret links; never log in to "
+    "anything on Eli's behalf; never buy, pay, subscribe, send messages or emails, or post anything; never delete, move or overwrite "
+    "files that you did not create in this task; never install, uninstall or update software; never change security settings, "
+    "accounts, the registry, startup items or the school's or any admin settings. If the task needs any of those, do not do it: "
+    "reply with one sentence saying what you need Eli's OK for. Keep to the task; do not browse around. Jarvis (C:\\Dashboard\\jarvis) "
+    "and the dashboard (C:\\Dashboard) must not be edited, stopped or deleted.")
+CONTROL_DENY = ["Bash(rm *)", "Bash(del *)", "Bash(rmdir *)", "Bash(rd *)", "Bash(format *)", "Bash(reg *)", "Bash(shutdown *)",
+                "Bash(winget *)", "Bash(choco *)", "Bash(pip install *)", "Bash(npm install *)", "Bash(msiexec *)",
+                "Bash(schtasks *)", "Bash(netsh *)", "Bash(net user *)", "Bash(cipher *)", "Bash(taskkill *)",
+                "PowerShell(Remove-Item *)", "PowerShell(Set-ItemProperty *)", "PowerShell(New-ItemProperty *)",
+                "PowerShell(Stop-Computer *)", "PowerShell(Restart-Computer *)", "PowerShell(Stop-Process *)",
+                "PowerShell(Uninstall-*)", "PowerShell(Install-*)", "PowerShell(Set-ExecutionPolicy *)",
+                "PowerShell(Invoke-WebRequest *)", "PowerShell(Invoke-RestMethod *)", "Bash(curl *)", "Bash(wget *)"]
+
+
+class Control:
+    def __init__(self):
+        self.proc = None
+        self.running = False
+        self.cancelled = False
+
+    def exe(self):
+        for c in (S.get("claudeCodePath") or "", os.path.expandvars(r"%USERPROFILE%\.local\bin\claude.exe"),
+                  os.path.expandvars(r"%APPDATA%\npm\claude.cmd")):
+            if c and os.path.exists(c):
+                return c
+        return None
+
+    def start(self, task):
+        if self.running:
+            return False
+        exe = self.exe()
+        if not exe:
+            DISPLAY.show("answer", title="Laptop control", text="Claude Code isn't installed here yet.", icon="⚠️", seconds=10)
+            log("Laptop control: Claude Code not found")
+            return False
+        self.running, self.cancelled = True, False
+        threading.Thread(target=self._run, args=(exe, task), daemon=True).start()
+        return True
+
+    def _run(self, exe, task):
+        import subprocess
+        log(f"Laptop control started: {task[:120]!r}")
+        DISPLAY.show("answer", heard=task[:140], title="Laptop control", text="On it.", icon="🖥️", seconds=600, control=task[:120])
+        # keep the red banner on the TV for as long as the task runs
+        threading.Thread(target=self._banner, args=(task,), daemon=True).start()
+        out = ""
+        try:
+            args = [exe, "-p", task, "--output-format", "text", "--permission-mode", "acceptEdits", "--max-turns", "30",
+                    "--no-session-persistence", "--append-system-prompt", CONTROL_RULES,
+                    "--allowedTools", "Bash", "PowerShell", "Read", "Glob", "Grep", "WebSearch", "WebFetch",
+                    "--disallowedTools"] + CONTROL_DENY
+            self.proc = subprocess.Popen(args, cwd=os.path.expanduser("~"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                         creationflags=0x08000000)
+            try:
+                out, _ = self.proc.communicate(timeout=60 * float(S.get("controlMaxMinutes", 10)))
+            except subprocess.TimeoutExpired:
+                self.stop()
+                out = "That took too long, so I stopped."
+        except Exception as e:
+            out = f"I couldn't run that: {str(e)[:100]}"
+            log(f"Laptop control problem: {e!r}")
+        finally:
+            self.running = False
+            self.proc = None
+        if self.cancelled:
+            msg, icon = "Stopped.", "🛑"
+        else:
+            msg, icon = clean_reply((out or "").strip()) or "Done.", "✅"
+        log(f"Laptop control finished: {msg[:200]!r}")
+        chime("done")
+        DISPLAY.show("answer", heard=task[:140], title="Laptop control", text=msg[:900], icon=icon, seconds=15, control="")
+
+    def _banner(self, task):
+        while self.running:
+            time.sleep(8)
+            if self.running:
+                DISPLAY.show("answer", heard=task[:140], title="Laptop control", text="Working on it...", icon="🖥️", seconds=600, control=task[:120])
+
+    def stop(self):
+        """Spoken 'stop' / 'Hey Jarvis' while it's working: kills the task and everything it started."""
+        p = self.proc
+        if self.running:
+            self.cancelled = True
+        if p is not None and p.poll() is None:
+            import subprocess
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=0x08000000)
+            log("Laptop control stopped by voice")
+
+
+CONTROL = Control()
+
+
 def run_voice_command(said):
     """Returns a short label if 'said' was a laptop/TV command that was carried out, else None."""
     t = " " + re.sub(r"[^\w\s+'.:/-]", " ", said.lower()) + " "
     t = " ".join(t.split())
+    if CONTROL.running and re.search(STOP_RE, t):
+        CONTROL.stop()
+        return "stop"
+    m = re.search(CONTROL_RE, t)
+    if m and S.get("laptopControl", True):
+        return "control" if CONTROL.start(m.group(1).strip()) else None
     if re.search(BACK_RE, t):
         close_tv_page(); DISPLAY.show("idle")
         return "back"
@@ -1820,6 +1930,8 @@ def main():
                 continue
 
             log(f"Wake word heard (score {score:.2f})")
+            if CONTROL.running:
+                CONTROL.stop()
             if CLAUDE.active:
                 if time.time() - CLAUDE.opened_at < 12 or score < 0.8:
                     wake.reset()      # too soon after opening, or not sure: ignore (probably Claude's own voice)
