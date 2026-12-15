@@ -677,13 +677,33 @@ class ClaudeVoice:
     PATTERNS = [["voice mode", None], ["use voice|start voice|voice conversation|voice chat", "dictat"],
                 ["voice", "dictat|microphone|mic\\b"], ["waveform|sound wave|audio|speak|talk", "dictat|microphone"]]
 
+    PLUS_JS = """() => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+      const tabs = [...document.querySelectorAll('button, [role="tab"], a, div, span')].filter(e =>
+        vis(e) && e.children.length < 4 && (e.innerText || '').trim().replace(/\\s*\\d+$/, '') === 'Context');
+      if (!tabs.length) return false;
+      const c = tabs[tabs.length - 1].getBoundingClientRect();
+      const cy = c.top + c.height / 2;
+      const cands = [...document.querySelectorAll('button, [role="button"]')].filter(b => {
+        const r = b.getBoundingClientRect();
+        return vis(b) && !(b.innerText || '').trim() && r.left >= c.right - 4 && Math.abs(r.top + r.height / 2 - cy) < 24;
+      }).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+      document.querySelectorAll('[data-jarvis-pick]').forEach(e => e.removeAttribute('data-jarvis-pick'));
+      if (!cands.length) return false;
+      cands[0].setAttribute('data-jarvis-pick', '1');
+      return true;
+    }"""
+
     def _new_thread(self, page):
         """Starts a fresh thread in the project (best effort) so each voice chat is its own thread."""
         try:
             r = page.evaluate(self.PICK_JS, [[["new thread|add thread|start.{0,12}thread|create thread|new session", "file|attach"]], False])
             if not r["found"]:
-                log(f"New-thread button not found; talking in the main chat. Visible buttons: {r['labels']}")
-                return False
+                # No readable label: find the icon-only "+" button sitting just right of the "Context" tab.
+                r2 = page.evaluate(self.PLUS_JS)
+                if not r2:
+                    log(f"New-thread button not found; talking in the main chat. Visible buttons: {r['labels']}")
+                    return False
             page.locator("[data-jarvis-pick]").first.click(timeout=5000)
             log("Started a new thread")
             time.sleep(2.0)
