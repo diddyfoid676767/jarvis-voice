@@ -983,6 +983,28 @@ class ClaudeVoice:
                 log("Not deleting: no new chat was created")
                 return False
             before = page.url
+            # Most reliable: ask Claude's own site to delete this chat, using the signed-in session (no clicking)
+            try:
+                res = page.evaluate("""async (cid) => {
+                  try {
+                    const o = await fetch('/api/organizations', {credentials: 'include'});
+                    if (!o.ok) return 'orgs ' + o.status;
+                    const orgs = await o.json();
+                    let last = 'no orgs';
+                    for (const org of orgs) {
+                      const r = await fetch('/api/organizations/' + org.uuid + '/chat_conversations/' + cid, {method: 'DELETE', credentials: 'include'});
+                      if (r.ok || r.status === 204) return 'ok';
+                      last = 'delete ' + r.status;
+                    }
+                    return last;
+                  } catch (e) { return 'error ' + e; }
+                }""", before.split("/chat/")[1].split("?")[0].split("/")[0])
+                if res == "ok":
+                    log(f"Deleted chat {before} (direct)")
+                    return True
+                log(f"Direct delete didn't work ({res}); trying the menu")
+            except Exception as e:
+                log(f"Direct delete problem: {str(e)[:120]}; trying the menu")
             opened = False
             for sel in ('button[data-testid="chat-menu-trigger"]', 'button[aria-label*="chat options" i]',
                         'button[aria-label*="more options" i]', 'button[aria-label*="conversation options" i]'):
@@ -992,6 +1014,11 @@ class ClaudeVoice:
             if not opened and page.evaluate(self.TITLE_MENU_JS):
                 page.locator("[data-jarvis-pick]").first.click(timeout=3000); opened = True
             if not opened:
+                try:
+                    labs = page.evaluate("() => [...document.querySelectorAll('button')].map(b => (b.getAttribute('data-testid')||'') + '|' + (b.getAttribute('aria-label')||'') + '|' + (b.innerText||'').trim().slice(0,20)).filter(x => x !== '||').slice(0,25)")
+                    log(f"Buttons on the page: {labs}")
+                except Exception:
+                    pass
                 log("Couldn't find the chat menu to delete the chat")
                 return False
             time.sleep(0.6)
