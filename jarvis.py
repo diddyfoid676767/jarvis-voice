@@ -218,11 +218,17 @@ class Display:
             }
         self.wake.set()
 
-    def set_panel(self, command, kind="", uri="", url="", title=""):
+    def set_panel(self, command, kind="", uri="", url="", title="", artist="", art=""):
         """Tells the dashboard's player panel what to do: open / playpause / next / prev / volup / voldown / mute / close."""
         with self.lock:
             self.panel = {"id": self.panel["id"] + 1, "kind": kind or self.panel.get("kind", "none"), "uri": uri, "url": url,
-                          "title": title, "command": command}
+                          "title": title, "artist": artist, "art": art, "command": command}
+            if command == "open":
+                self.panel_playing = True
+            elif command == "playpause":
+                self.panel_playing = not getattr(self, "panel_playing", False)
+            elif command == "close":
+                self.panel_playing = False
             if command == "close":
                 self.panel["kind"] = "none"
             self.id += 1
@@ -1002,6 +1008,8 @@ class ClaudeVoice:
                             sent = None; ai_changed_at = 0.0; user_changed_at = 0.0
                             start_url = page.url
                             DISPLAY.show("chat", mode="listening")
+                            if DISPLAY.panel.get("kind") == "spotify" and getattr(DISPLAY, "panel_playing", False):
+                                DISPLAY.set_panel("playpause")      # music pauses while you talk to Claude
                         except Exception as e:
                             self.error = str(e)
                             if "has been closed" in str(e):
@@ -1679,15 +1687,19 @@ def _spotify_find(query):
     req = urllib.request.Request("https://api.spotify.com/v1/search?" + urllib.parse.urlencode(
         {"q": q.replace(" by ", " "), "type": types, "limit": 3, "market": "AU"}), headers={"Authorization": "Bearer " + tok})
     d = json.loads(secure_read(req).decode("utf-8-sig"))
+    def img(o):
+        im = (o.get("images") or (o.get("album") or {}).get("images") or [])
+        return im[0]["url"] if im else ""
     for p in (d.get("playlists", {}).get("items") or []):
         if p:
-            return p["uri"]
+            return {"uri": p["uri"], "title": p.get("name", ""), "artist": (p.get("owner") or {}).get("display_name", ""), "art": img(p)}
     tr = (d.get("tracks", {}).get("items") or [])
     if tr:
-        return tr[0]["uri"]
+        t = tr[0]
+        return {"uri": t["uri"], "title": t.get("name", ""), "artist": ", ".join(x["name"] for x in t.get("artists", [])[:2]), "art": img(t)}
     ar = (d.get("artists", {}).get("items") or [])
     if ar:
-        return ar[0]["uri"]
+        return {"uri": ar[0]["uri"], "title": ar[0].get("name", ""), "artist": "", "art": img(ar[0])}
     return None
 
 
@@ -1695,14 +1707,16 @@ def play_spotify(query):
     """Plays something on the Spotify app: finds it, opens it with ':play' so it starts by itself (no clicks).
     Without Spotify keys saved, it opens the search page and then presses the play key."""
     try:
-        uri = None
+        uri, meta = None, {}
         try:
-            uri = _spotify_find(query)
+            meta = _spotify_find(query) or {}
+            uri = meta.get("uri")
         except Exception as e:
             log(f"Spotify lookup problem ({str(e)[:80]}); falling back to search")
         if uri:
             if S.get("spotifyInPanel", True):
-                DISPLAY.set_panel("open", kind="spotify", uri=uri, title=query)
+                DISPLAY.set_panel("open", kind="spotify", uri=uri, title=meta.get("title") or query,
+                                  artist=meta.get("artist", ""), art=meta.get("art", ""))
                 log(f"Playing {uri} in the dashboard player")
                 return True
             os.startfile(uri + ":play")
@@ -1858,6 +1872,15 @@ def run_voice_command(said):
     if m:
         q = (m.group(1) or m.group(2) or "").strip()
         if q:
+            return "spotify" if play_spotify(q) else None
+    # "play Shape of You" with no "on Spotify": treat it as a song request when Spotify is set up or the player is already on
+    m = re.search(r"\b(?:play|put on|queue up|can you play|could you play)\s+(?!the\s+(?:music|video|game|chat|song)\b)(.+?)(?:\s+(?:please|for me|now))*$", t)
+    if m and not re.search(r"\bon (?:the )?(?:tv|telly|screen|youtube|netflix)\b|\b(?:chat|conversation|game|video|it|that|this|something|anything|music|a song|some music|again)$", m.group(1)) \
+            and not re.match(r"(?:it|that|this|something|anything|some|a|an|my|me|back|again|next|previous|the)\b", m.group(1)) \
+            and (DISPLAY.panel.get("kind") == "spotify" or os.path.exists(os.path.join(HERE, "spotify-keys.json"))
+                 or os.path.exists(os.path.join(os.path.dirname(HERE), "spotify-key.txt"))):
+        q = m.group(1).strip()
+        if 1 <= len(q.split()) <= 8:
             return "spotify" if play_spotify(q) else None
     m = re.search(TV_RE, t)
     if m and not re.search(SHOW_SKIP, m.group(1)):
