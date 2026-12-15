@@ -12,7 +12,5 @@
   "activeUntil": "21:30",
   "morningHello": true,
   "autoDeleteChats": false,
-  "alwaysClaude": true,
-  "claudeUrl": "https://claude.ai/code/project/chan_01N9vQHVVy7ZkhkhajbsX3V1",
-  "persona": ""
+  "alwaysClaude": true
 }

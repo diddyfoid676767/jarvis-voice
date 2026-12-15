@@ -39,15 +39,21 @@ DEFAULTS = {
     "activeUntil": "21:30",       # Jarvis goes quiet for the night (timers still ring)
     "morningHello": True,
     "autoDeleteChats": False,     # delete the chat Jarvis opened when it closes (best effort, off by default)
-    "persona": "",                # typed intro message; not needed when the project has instructions
-    "newThreadEachTime": True,    # start a fresh thread in the project for every voice chat
+    "persona": ("You are Jarvis, Eli's voice assistant on a TV in their bedroom in Yarraville, Melbourne. "
+                "Eli is a student at Westbourne Grammar School starting Year 12 (VCE) in 2027. "
+                "Eli talks out loud and you reply out loud: keep answers to one to three plain spoken sentences, "
+                "no lists or markdown. Personality: calm, dry, polite, quietly witty, like a well-mannered British butler. "
+                "Use Australian context (Melbourne time, Celsius, kilometres, AUD, Australian spelling). "
+                "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
+                "Reply to this message with just: At your service."),
+    "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
     "claudeIdleSeconds": 15,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "chimeVolume": 0.25,          # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
     "claudeVoice": True,          # hand bigger questions to Claude's voice mode (no API key needed)
-    "claudeUrl": "https://claude.ai/code/project/chan_01N9vQHVVy7ZkhkhajbsX3V1",
+    "claudeUrl": "https://claude.ai/new",   # a brand-new chat every time (voice mode needs the normal Claude chat page)
     "claudeMaxMinutes": 15,       # Claude's window closes by itself after this long
     "chromePath": "",             # leave empty to find Chrome automatically
 }
@@ -563,11 +569,12 @@ class ClaudeVoice:
                                 page.goto(S["claudeUrl"])
                                 page.wait_for_load_state("domcontentloaded")
                             self._send_persona(page)
-                            try:
+                            if S["newThreadEachTime"]:
+                              try:
                                 page.wait_for_function(
                                     "() => [...document.querySelectorAll('button, [role=tab], div, span')].some(e => (e.innerText || '').trim().replace(/\\s*\\d+$/, '') === 'Context')",
                                     timeout=20000)
-                            except Exception:
+                              except Exception:
                                 log("Project page didn't finish loading (no Threads/Context tabs seen); continuing anyway")
                             in_thread = bool(S["newThreadEachTime"]) and self._new_thread(page)
                             clicked = False
