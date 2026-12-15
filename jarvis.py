@@ -50,7 +50,7 @@ DEFAULTS = {
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
-    "claudeIdleSeconds": 15,      # the chat ends by itself after this much quiet (nobody talking)
+    "claudeIdleSeconds": 25,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "chimeVolume": 0.6,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
@@ -708,6 +708,7 @@ class ClaudeVoice:
                         cur = (r.get("user", ""), r.get("ai", ""))
                         if cur != shown and cur[1]:
                             shown = cur
+                            self.last_activity = time.time() + len(cur[1]) / 14.0   # allow time for it to be spoken aloud
                             text = cur[1]
                             if len(text) > 420:
                                 text = text[:420].rsplit(" ", 1)[0] + "..."
@@ -1205,6 +1206,7 @@ def main():
                         audio.get_nowait()
                     wake.reset()
                     continue
+                last_sound = max(last_sound, getattr(CLAUDE, "last_activity", 0))   # Claude still writing/speaking counts as not quiet
                 quiet = now_t - last_sound
                 if (now_t - CLAUDE.opened_at > float(S["claudeGraceSeconds"]) and quiet > float(S["claudeIdleSeconds"])) \
                         or now_t - CLAUDE.opened_at > 60 * float(S["claudeMaxMinutes"]):
