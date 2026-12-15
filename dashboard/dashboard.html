@@ -92,6 +92,23 @@
   .timer b { color:var(--accent); font-weight:500; margin-left:.8vw; }
   .timer.ring { animation:glow 1s infinite; background:#3a2a12; }
   @media (prefers-reduced-motion:reduce){ *{animation:none!important} }
+
+  /* ---- Looks: set CONFIG.theme to "classic", "glass", "minimal" or "hud" ---- */
+  body.t-glass { background:radial-gradient(120vh 80vh at 15% 10%,#2b2a6b 0,transparent 60%),radial-gradient(110vh 90vh at 90% 90%,#0f5c6e 0,transparent 55%),#080b17; animation:none; }
+  body.t-glass .card { background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.14); backdrop-filter:blur(2vh); box-shadow:0 2vh 6vh #0008; border-radius:3vh; }
+  body.t-glass .day,body.t-glass .watch div { background:rgba(255,255,255,.08); border-top-color:rgba(255,255,255,.25); }
+  body.t-glass { --accent:#ffd68a; --dim:#a9b4cf; --line:rgba(255,255,255,.12); }
+  body.t-minimal { background:#05070b; animation:none; --accent:#ffffff; --dim:#6f7888; --line:#161b24; }
+  body.t-minimal .card { background:transparent; border:0; box-shadow:none; padding:1.5vh 1vw; }
+  body.t-minimal #time { font-size:24vh; font-weight:100; } body.t-minimal #date { color:#9aa3b5; font-size:4vh; }
+  body.t-minimal .day,body.t-minimal .watch div { background:transparent; border:0; border-top:1px solid #1d2430; border-radius:0; }
+  body.t-minimal .lesson.now,body.t-minimal .lesson.now .when { color:#7cf0c2; } body.t-minimal .row b,body.t-minimal #sun b { color:#7cf0c2; }
+  body.t-minimal .label { color:#4e5666; }
+  body.t-hud { background:radial-gradient(100vh 70vh at 50% 0,#07233a 0,#04070d 70%); animation:none; --accent:#4de1ff; --blue:#4de1ff; --dim:#6f9bb3; --line:#0e3550; --tile:#06141f; }
+  body.t-hud .card { background:linear-gradient(180deg,#06121d,#050c14); border:1px solid #14506f; border-radius:.8vh; box-shadow:0 0 3vh #0a5d8a44 inset,0 0 2vh #0a5d8a33; }
+  body.t-hud .day,body.t-hud .watch div { background:#06141f; border:1px solid #11405a; border-radius:.6vh; }
+  body.t-hud .label { color:#4de1ff; text-shadow:0 0 1vh #4de1ff88; } body.t-hud #time { font-weight:300; text-shadow:0 0 3vh #4de1ff55; }
+  body.t-hud .row b,body.t-hud #sun b,body.t-hud #date { color:#4de1ff; }
 </style>
 </head>
 <body>
@@ -133,6 +150,7 @@
 // ================= SETTINGS: edit these =================
 // Never put passwords, API keys or secret links in this file.
 const CONFIG = {
+  theme: "classic",   // classic | glass | minimal | hud  (or add ?theme=glass to the address to try one)
   placeName: "Yarraville",
   latitude: -37.815, longitude: 144.889,   // find yours at open-meteo.com
   timezone: "Australia/Melbourne",
@@ -159,6 +177,7 @@ const CONFIG = {
   calendarDaysAhead: 3,      // how many days after today to list under "Coming up"
   calendarRefreshMinutes: 10
 };
+{ const t = new URLSearchParams(location.search).get("theme") || CONFIG.theme; if (t && t !== "classic") document.body.classList.add("t-" + t); }
 // ========================================================
 
 const $ = id => document.getElementById(id);
