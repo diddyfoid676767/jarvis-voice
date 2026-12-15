@@ -853,7 +853,7 @@ class ClaudeVoice:
                 start_url = page.url
                 while self.proc is not None and self.proc.poll() is None:
                     try:
-                        cmd = self.cmds.get(timeout=0.1)
+                        cmd = self.cmds.get(timeout=0.03 if self.state == "open" else 0.1)   # read Claude's text more often while a chat is open
                     except queue.Empty:
                         cmd = None
                     if cmd == "open":
@@ -863,8 +863,11 @@ class ClaudeVoice:
                             if S["claudeWindow"] != "offscreen":
                                 page.bring_to_front()
                             else:
-                                for _d in (0, .3, .8):          # keep the dashboard in front and the taskbar hidden
-                                    time.sleep(_d); _win_tidy()
+                                if os.name == "nt":             # keep the dashboard in front and the taskbar hidden, without making you wait
+                                    def _tidy_later():
+                                        for _d in (0, .3, .8):
+                                            time.sleep(_d); _win_tidy()
+                                    threading.Thread(target=_tidy_later, daemon=True).start()
                             if "login" in page.url or "/logout" in page.url:
                                 raise RuntimeError("NOT_SIGNED_IN")
                             used_prepared = bool(self.prepared) and "/chat/" in page.url
