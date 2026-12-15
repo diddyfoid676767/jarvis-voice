@@ -1437,6 +1437,21 @@ def hand_to_claude(heard):
     return ("", "Claude is listening", "Just talk.\nSay \"Hey Jarvis\" to finish.", "🎙️")
 
 
+def busy_marker():
+    """Keeps a '.busy' file fresh while Jarvis is in a chat or speaking, so the updater never restarts it mid-conversation."""
+    path = os.path.join(HERE, ".busy")
+    while True:
+        try:
+            if CLAUDE.active or CLAUDE.state not in ("closed", "") or not CLAUDE.cmds.empty() or VOICE.speaking.is_set():
+                with open(path, "w") as f:
+                    f.write(str(time.time()))
+            elif os.path.exists(path):
+                os.remove(path)
+        except Exception:
+            pass
+        time.sleep(2)
+
+
 def update_watcher():
     """Checks GitHub for a new Jarvis every 5 minutes (never while a Claude chat is open)."""
     import subprocess
@@ -1576,6 +1591,7 @@ def main():
             pass
     threading.Thread(target=timer_watcher, daemon=True).start()
     threading.Thread(target=schedule_watcher, daemon=True).start()
+    threading.Thread(target=busy_marker, daemon=True).start()
     threading.Thread(target=update_watcher, daemon=True).start()
     if S["claudeVoice"]:
         CLAUDE.prewarm()   # Claude's window waits hidden in the background so "Hey Jarvis" is quick

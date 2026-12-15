@@ -77,6 +77,11 @@ try {
   Ensure-NotesShortcut
   Sync-Dashboard $hdr $Base
   if ($remote -eq $local) { Log "Already up to date ($local)"; Tell "Jarvis is already up to date ($local)."; exit 0 }
+  # Never restart Jarvis in the middle of a conversation (the desktop button can still force it)
+  $busy = Join-Path $Dest ".busy"
+  if ((-not $Interactive) -and (Test-Path $busy) -and (((Get-Date) - (Get-Item $busy).LastWriteTime).TotalSeconds -lt 20)) {
+    Log "Jarvis is busy talking; will update $local -> $remote next time"; exit 0
+  }
   Log "Updating $local -> $remote"
   $tmp = Join-Path $env:TEMP ("jarvis-update-" + [guid]::NewGuid())
   New-Item -ItemType Directory -Path $tmp | Out-Null
