@@ -604,7 +604,7 @@ def clean_reply(text):
             if out and out[-1] != "":
                 out.append("")
             continue
-        if re.fullmatch(r"\d+\s+(second|minute|hour|day)s?\s+ago|\d{1,2}:\d{2}\s*[AaPp][Mm]|(Copy|Retry|Edit|Read aloud|Good response|Bad response)", t):
+        if re.fullmatch(r"\d+\s+(second|minute|hour|day)s?\s+ago|\d{1,2}:\d{2}\s*[AaPp][Mm]|just now|now|(Copy|Retry|Edit|Read aloud|Good response|Bad response)", t, re.I):
             continue
         if out and out[-1] == t:
             continue
@@ -762,25 +762,30 @@ class ClaudeVoice:
         if self.error:
             raise RuntimeError(self.error)
 
-    def finish_speaking(self, started, max_wait=20.0):
+    def finish_speaking(self, started, max_wait=30.0):
         """After 'end chat': let Claude finish saying goodbye before the window is closed.
-        Waits (up to a few seconds) for a reply to start, then until it has had time to be spoken."""
+        Waits for the goodbye to start (up to ~9 s: Claude can take a moment), then until it has stopped talking."""
         t0 = started
+        rs = None                      # when Claude's goodbye started (its text changed, or it began making sound)
         while time.time() - t0 < max_wait:
-            time.sleep(0.3)
-            began = getattr(self, "last_ai_change", 0) > t0
-            if not began:
-                if time.time() - t0 > 3.0:   # Claude never answered: just close
+            time.sleep(0.15)
+            now = time.time()
+            ai = getattr(self, "last_ai_change", 0)
+            sp = getattr(self, "speaking_until", 0)
+            if rs is None:
+                if ai > t0:
+                    rs = ai
+                elif self.meter_ok and sp > t0 + 0.7:     # sound that began after "end chat"
+                    rs = sp - 0.6
+                elif now - t0 > 9.0:                       # Claude never answered: just close
                     return
                 continue
-            now = time.time()
             if self.meter_ok:
-                # real sound: done as soon as the goodbye has been heard and then gone quiet
-                heard = getattr(self, "speaking_until", 0) > t0
-                text_still = now < getattr(self, "last_ai_change", 0) + 1.2
-                if heard and now > self.speaking_until + 0.3 and not text_still:
+                heard = sp > rs - 0.2                      # sound since the goodbye began (not the end of the old answer)
+                text_still = now < ai + 1.2
+                if heard and now > sp + 1.2 and not text_still:   # quiet for over a second: finished
                     return
-                if not heard and now > getattr(self, "last_ai_change", 0) + 5.0:   # never made a sound
+                if not heard and now > ai + 6.0:           # never made a sound
                     return
                 continue
             if now > getattr(self, "last_activity", 0) + 1.0:   # fallback estimate
