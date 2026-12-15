@@ -47,11 +47,15 @@ DEFAULTS = {
                 "no lists or markdown. Personality: calm, dry, polite, quietly witty, like a well-mannered British butler. "
                 "Use Australian context (Melbourne time, Celsius, kilometres, AUD, Australian spelling). "
                 "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
+                "Whenever I start talking to you in voice mode, begin your first spoken reply with a very short greeting that uses my name, "
+                "and make it different every time (vary the wording, fit the time of day, stay in the butler style), then answer what I said. "
+                "If all I said was 'Hey Jarvis' or similar, just give the greeting. Only do this for the first reply of a voice chat. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
+    "wakeChime": False,           # off: Claude greets you by name instead of a tone
     "chimeVolume": 0.6,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
     "claudeVoice": True,          # hand bigger questions to Claude's voice mode (no API key needed)
@@ -1259,7 +1263,8 @@ def main():
                 chime("done")
                 audio.queue.clear(); wake.reset()
                 continue
-            chime("wake")
+            if S["wakeChime"]:
+                chime("wake")
             DISPLAY.show("listening")
             while not audio.empty():  # throw away the "hey jarvis" part
                 audio.get_nowait()
