@@ -1606,6 +1606,16 @@ def _spotify_token():
         if len(ln) < 2:
             return None
         k = {"clientId": ln[0], "clientSecret": ln[1]}
+        try:    # move the keys into the protected file and blank the plain-text one
+            import subprocess
+            with open(path, "w", encoding="ascii") as f:
+                json.dump(k, f)
+            subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", os.environ.get("USERNAME", "") + ":(R,W)"],
+                           capture_output=True, timeout=15, creationflags=0x08000000)
+            open(alt, "w").write("Moved to Jarvis's protected file (jarvis\\spotify-keys.json). You can delete this file.\n")
+            log("Spotify keys moved into Jarvis's protected file")
+        except Exception as e:
+            log(f"Couldn't move the Spotify keys ({e!r}); using them where they are")
     else:
         return None
     cred = base64.b64encode(f"{k['clientId']}:{k['clientSecret']}".encode()).decode()

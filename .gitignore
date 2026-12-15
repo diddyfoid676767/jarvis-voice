@@ -1,2 +1,11 @@
 __pycache__/
 *.pyc
+spotify-key.txt
+spotify-keys.json
+*.key
+garmin-key.txt
+calendar-link.txt
+jarvis-settings.json.local
+tv-chrome/
+.busy
+pending-chats.txt
