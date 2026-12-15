@@ -627,6 +627,8 @@ def clean_reply(text):
             continue
         if re.match(r"(Searched|Searching|Fetched|Fetching|Ran|Running|Used|Using|Read|Reading|Looked|Looking|Thought|Thinking|Creating|Created|Edited|Editing|Wrote|Writing|Loaded|Loading|Checked|Checking|Visited|Browsing|Web search|Show (more|less))\b[^.!?]{0,70}$", t):
             continue       # tool-use lines such as "Searched the web"
+        if re.fullmatch(r"[a-z0-9' \-]{2,24}(, [a-z0-9' \-]{2,24}){1,5}", t):
+            continue       # tool-search keyword lines such as "spotify, music, playback"
         if out and out[-1] == t:
             continue
         if t in out[-3:]:      # the page repeats the reply for screen readers
