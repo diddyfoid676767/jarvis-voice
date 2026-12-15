@@ -171,6 +171,13 @@
   #c-status { transition:letter-spacing .6s, opacity .4s; } #chat.speaking #c-status { letter-spacing:.45em; }
 
   /* ---- Picture gallery ("Hey Jarvis, show me ...") ---- */
+  #panel { position:fixed; left:2.4vw; bottom:3vh; z-index:6; display:none; flex-direction:column; width:36vw; border-radius:2.4vh; overflow:hidden;
+           background:rgba(18,12,34,.88); border:1px solid rgba(255,255,255,.18); box-shadow:0 2vh 6vh rgba(0,0,0,.5); }
+  #panel.on { display:flex; }
+  #panel.web { width:62vw; }
+  #p-bar { padding:1.1vh 1.6vw; font-size:2.2vh; letter-spacing:.08em; color:#e8dcff; opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #p-body { width:100%; }
+  #p-body iframe { display:block; width:100%; border:0; }
   #ctl { position:fixed; top:2.4vh; left:50%; transform:translateX(-50%); z-index:9; display:none; align-items:center; gap:1.2vw; max-width:86vw;
          padding:1.2vh 2.2vw; border-radius:3vh; background:rgba(40,12,12,.82); border:1px solid rgba(255,120,100,.55); color:#ffd9d2; font-size:2.6vh; letter-spacing:.04em; }
   #ctl.on { display:flex; }
@@ -241,6 +248,7 @@
 <div id="chat" class="listening"><canvas id="orb" width="720" height="720"></canvas>
   <div id="c-status">Listening</div><div id="c-heard"></div><div id="c-text"></div></div>
 <div id="answer"><div><div id="a-heard"></div><div id="a-head"><span id="a-icon"></span><span id="a-title"></span></div><div id="a-text"></div></div></div>
+<div id="panel"><div id="p-bar"></div><div id="p-body"></div></div>
 <div id="ctl"><i></i><b>JARVIS IS CONTROLLING THE LAPTOP</b><span id="ctl-t"></span><em>say “stop” to cancel</em></div>
 <div id="gallery"><div id="g-frame"><img id="g-a" alt=""><img id="g-b" alt=""></div><div id="g-bar"><span id="g-icon"></span><span id="g-title"></span><span id="g-cap"></span><span id="g-dots"></span></div></div>
 <div id="timers"></div>
@@ -717,11 +725,58 @@ function renderTimers() {
     return `<div class="timer${left <= 0 ? " ring" : ""}">⏱ ${esc(t.label || "Timer")}<b>${left <= 0 ? "Done!" : (h ? h+":"+String(m).padStart(2,"0") : m)+":"+sec}</b></div>`;
   }).join("");
 }
+
+// ---- Embedded panel (Spotify / YouTube / web page) driven by the "panel" field of the /jarvis feed ----
+// panel = {id, kind:"spotify"|"youtube"|"web"|"none", uri, url, title, command:"open"|"playpause"|"next"|"prev"|"volup"|"voldown"|"mute"|"close"}
+let panelId = null, spCtl = null, spApi = null, spQueue = null;
+function panelHide() { spCtl = null; spQueue = null; $("panel").classList.remove("on", "web"); $("p-body").innerHTML = ""; }
+function panelFrame(src, h) {
+  const f = document.createElement("iframe"); f.src = src; f.style.height = h; f.allow = "autoplay; encrypted-media; fullscreen; clipboard-write";
+  f.referrerPolicy = "no-referrer"; $("p-body").appendChild(f);
+}
+window.onSpotifyIframeApiReady = (api) => { spApi = api; if (spQueue) { const u = spQueue; spQueue = null; spotifyOpen(u); } };
+function spotifyOpen(uri) {
+  const mm = /^spotify:(track|album|playlist|artist|episode|show):([A-Za-z0-9]+)$/.exec(String(uri || ""));
+  if (!mm) return;
+  const h = (mm[1] === "track" || mm[1] === "episode") ? "15.2vh" : "46vh";
+  if (!spApi) {
+    spQueue = uri;
+    if (!window._spScript) { window._spScript = 1; const sc = document.createElement("script"); sc.src = "https://open.spotify.com/embed/iframe-api/v1"; sc.async = true; document.head.appendChild(sc); }
+    setTimeout(() => { if (spQueue === uri) { spQueue = null; $("p-body").innerHTML = ""; panelFrame("https://open.spotify.com/embed/" + mm[1] + "/" + mm[2] + "?autoplay=1", h); } }, 4000);   // plain player if the script can't load
+    return;
+  }
+  const holder = document.createElement("div"); $("p-body").appendChild(holder);
+  spApi.createController(holder, { uri, width: "100%", height: h }, (ctl) => {
+    spCtl = ctl; ctl.addListener("ready", () => { try { ctl.play(); } catch (e) {} });
+  });
+}
+function handlePanel(p) {
+  if (!p || p.id === panelId) return;
+  panelId = p.id;
+  const cmd = p.command || "open";
+  if (cmd === "close" || p.kind === "none") { panelHide(); return; }
+  if (cmd === "open") {
+    panelHide();
+    $("p-bar").textContent = p.title || "";
+    if (p.kind === "spotify") { $("panel").classList.add("on"); spotifyOpen(p.uri); }
+    else if (p.kind === "youtube") {
+      const mm = /(?:v=|youtu\.be\/|embed\/)([\w-]{11})/.exec(String(p.url || ""));
+      if (!mm) return;
+      $("panel").classList.add("on"); panelFrame("https://www.youtube.com/embed/" + mm[1] + "?autoplay=1&rel=0", "20vw");
+    } else if (p.kind === "web" && /^https:\/\//i.test(String(p.url || ""))) {
+      $("panel").classList.add("on", "web"); panelFrame(p.url, "62vh");
+    }
+    return;
+  }
+  if (cmd === "playpause" && spCtl) { try { spCtl.togglePlay(); } catch (e) {} }
+  // next / prev / volume: the Spotify embed has no such controls here, so they are ignored (Jarvis handles volume itself)
+}
 async function pollJarvis() {
   try {
     const m = await (await fetch(CONFIG.helperUrl + "/jarvis", {cache:"no-store"})).json();
     jTimers = Array.isArray(m.timers) ? m.timers : (m.timers ? [m.timers] : []);
     if (m.id !== jId) { jId = m.id; showJarvis(m); }
+    handlePanel(m.panel);
   } catch (e) {
     if (location.protocol !== "file:" && !demoDone) { // hosted preview only: show what a Jarvis answer looks like
       demoDone = true;
