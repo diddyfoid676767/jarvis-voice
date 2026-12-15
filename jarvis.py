@@ -1045,16 +1045,7 @@ class ClaudeVoice:
       const last = (n) => n.length ? n[n.length-1].innerText.trim() : "";
       const me = pick(['[data-testid="user-message"]']);
       const ai = pick(['.font-claude-response', '.font-claude-message', '[data-testid="assistant-message"]']);
-      // Claude's reply only: keep real text (paragraphs, bullets, headings) and skip tool-use / search / thinking blocks.
-      const skip = 'button,[role="button"],details,summary,[data-testid*="tool" i],[class*="tool" i],[class*="thinking" i],[class*="search" i],[class*="artifact" i]';
-      const speech = (node) => {
-        if (!node) return "";
-        const parts = [...node.querySelectorAll('p,li,h1,h2,h3,h4')].filter(e => !e.closest(skip) && !(e.tagName === 'P' && e.closest('li'))
-          && !(e.tagName === 'LI' && e.querySelector('li') && false));
-        const txt = parts.map(e => e.innerText.trim()).filter(Boolean).join("\n");
-        return txt || node.innerText.trim();
-      };
-      return { user: last(me), ai: ai.length ? speech(ai[ai.length-1]) : "", count: ai.length };
+      return { user: last(me), ai: last(ai), count: ai.length };
     }"""
 
     PICK_JS = """([patterns, preferLast]) => {
