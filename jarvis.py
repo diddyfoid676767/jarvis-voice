@@ -573,6 +573,8 @@ class ClaudeVoice:
         self.warm_error = None
         self.memory_paused = False
         self.prepared = False
+        self.meter_ok = False
+        self.speaking_until = 0.0
 
     @property
     def active(self):
@@ -595,6 +597,36 @@ class ClaudeVoice:
             "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
             "--start-minimized", "--test-type", "--app=" + S["claudeUrl"]])
 
+    def _audio_meter(self):
+        """Watches the sound coming out of Claude's Chrome window, so the TV animation matches the real voice.
+        Needs pycaw + psutil; without them the screen falls back to timing estimates."""
+        try:
+            import psutil
+            from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+            from comtypes import CoInitialize
+            CoInitialize()
+        except Exception as e:
+            log(f"Live speaking meter not available ({e!r}); using timing estimates instead")
+            return
+        self.meter_ok = True
+        log("Live speaking meter is on")
+        proc = self.proc
+        warned = False
+        while proc is not None and proc.poll() is None and self.proc is proc:
+            try:
+                pids = {proc.pid} | {c.pid for c in psutil.Process(proc.pid).children(recursive=True)}
+                peak = 0.0
+                for sess in AudioUtilities.GetAllSessions():
+                    if sess.ProcessId in pids:
+                        peak = max(peak, sess._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue())
+                if peak > 0.015:
+                    self.speaking_until = time.time() + 0.6    # hold briefly so gaps between words don't flicker
+            except Exception as e:
+                if not warned:
+                    log(f"Speaking meter problem: {str(e)[:120]}")
+                    warned = True
+            time.sleep(0.07)
+
     def prewarm(self):
         """Start Claude's window hidden in the background so 'Hey Jarvis' is quick."""
         if self.worker is None or not self.worker.is_alive():
@@ -607,6 +639,7 @@ class ClaudeVoice:
                 return
             self.worker = threading.Thread(target=self._run, daemon=True)
             self.worker.start()
+            threading.Thread(target=self._audio_meter, daemon=True).start()
 
     def start(self):
         """Bring Claude forward and start voice mode. Raises if it can't."""
@@ -696,7 +729,7 @@ class ClaudeVoice:
                 start_url = page.url
                 while self.proc is not None and self.proc.poll() is None:
                     try:
-                        cmd = self.cmds.get(timeout=1.2)
+                        cmd = self.cmds.get(timeout=0.25)
                     except queue.Empty:
                         cmd = None
                     if cmd == "open":
@@ -798,10 +831,14 @@ class ClaudeVoice:
                         if cur[1] != shown[1]: self.last_ai_change = now_t
                         shown = cur
                         # What the TV shows: you talking (listening), Claude working (thinking), Claude talking (speaking)
-                        if user_changed_at > ai_changed_at and now_t - user_changed_at < 40:
-                            mode = "thinking"
-                        elif cur[1] and now_t < getattr(self, "last_activity", 0) + 0.5:
+                        if self.meter_ok:
+                            speaking_now = now_t < self.speaking_until      # real sound from Claude's window
+                        else:
+                            speaking_now = bool(cur[1]) and now_t < getattr(self, "last_activity", 0) + 0.5   # estimate
+                        if speaking_now:
                             mode = "speaking"
+                        elif user_changed_at > ai_changed_at and now_t - user_changed_at < 40:
+                            mode = "thinking"
                         else:
                             mode = "listening"
                         text = clean_reply(cur[1])

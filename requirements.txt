@@ -5,3 +5,5 @@ sounddevice
 numpy
 pywin32
 playwright
+pycaw
+psutil
