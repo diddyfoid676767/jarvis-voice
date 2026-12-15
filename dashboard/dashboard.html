@@ -84,7 +84,7 @@
   #chat.on { opacity:1; }
   #orb { width:30vh; height:30vh; margin:-2vh 0; flex:none; }
   #c-status { font-size:3vh; letter-spacing:.2em; text-transform:uppercase; color:var(--dim); }
-  #c-heard { font-size:2.8vh; color:#8fd0ff; max-width:78vw; min-height:3.4vh; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #c-heard { font-size:3.6vh; color:#8fd0ff; max-width:78vw; min-height:4.4vh; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #c-heard:not(:empty) { background:rgba(110,190,255,.12); border:1px solid rgba(110,190,255,.35); border-radius:3vh; padding:.7vh 2vw; }
   #c-heard b { font-weight:600; letter-spacing:.2em; font-size:.8em; margin-right:.9vw; opacity:.85; }
   #c-text { color:#fff3e0; width:fit-content; max-width:78vw; white-space:normal; text-wrap:pretty; padding:0; }
@@ -96,7 +96,7 @@
   #c-text li::before { content:""; position:absolute; left:.35em; top:.62em; width:.42em; height:.42em; border-radius:50%; background:#ffc65a; box-shadow:0 0 1vh #ffc65a99; }
   #c-text li .n { position:absolute; left:0; color:#ffc65a; } #c-text li.num::before { display:none; }
 
-  #c-text { font-size:5.4vh; line-height:1.32; font-weight:300; overflow:hidden; }
+  #c-text { font-size:4.6vh; line-height:1.32; font-weight:300; overflow:hidden; }
   #chat.speaking #c-status { color:var(--accent); } #chat.listening #c-status, #chat.thinking #c-status { color:var(--blue); }
   #timers { position:fixed; left:2.5vw; bottom:1.5vh; display:flex; gap:1vw; z-index:4; }
   .timer { background:var(--tile); border:.3vh solid var(--accent); border-radius:3vh; padding:.8vh 1.6vw; font-size:2.8vh; font-variant-numeric:tabular-nums; }
@@ -611,7 +611,7 @@ function orbShow(on, mode) {
 
 // Shrinks Claude's reply until it fits the space under the orb (long answers get smaller, short ones stay big)
 function fitChatText() {
-  const t = $("c-text"), room = innerHeight * (m_room()); let fs = 5.4;
+  const t = $("c-text"), room = innerHeight * (m_room()); let fs = 4.6;
   t.style.fontSize = fs + "vh";
   while (t.scrollHeight > room && fs > 2.4) { fs -= 0.2; t.style.fontSize = fs + "vh"; }
 }
