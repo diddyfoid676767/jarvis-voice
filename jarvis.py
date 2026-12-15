@@ -493,7 +493,7 @@ class ClaudeVoice:
         self.result = threading.Event()
         self.error = None
         self.cmds.put("open")
-        if not self.result.wait(75):
+        if not self.result.wait(110):
             raise RuntimeError("Claude window took too long")
         if self.error:
             raise RuntimeError(self.error)
@@ -507,7 +507,7 @@ class ClaudeVoice:
     def _window(self, cdp, page, state):
         """Show or hide the window: 'normal'/'maximized' to show it, 'minimized' to hide it."""
         try:
-            sess = cdp.new_cdp_session(page)
+            sess = page.context.new_cdp_session(page)
             wid = sess.send("Browser.getWindowForTarget")["windowId"]
             sess.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": state}})
         except Exception as e:
@@ -554,6 +554,7 @@ class ClaudeVoice:
                         cmd = None
                     if cmd == "open":
                         try:
+                            log("Opening Claude's window")
                             self._window(browser, page, "maximized")
                             page.bring_to_front()
                             if "login" in page.url or "/logout" in page.url:
@@ -564,7 +565,7 @@ class ClaudeVoice:
                             self._send_persona(page)
                             in_thread = bool(S["newThreadEachTime"]) and self._new_thread(page)
                             clicked = False
-                            for attempt in range(25):
+                            for attempt in range(18):
                                 # Try the new thread's voice button first. If it isn't there after a few
                                 # seconds, fall back to the page's normal voice button (how it worked before).
                                 last = in_thread and attempt < 8
@@ -577,8 +578,8 @@ class ClaudeVoice:
                                 page.goto(S["claudeUrl"])
                                 page.wait_for_load_state("domcontentloaded")
                                 time.sleep(2)
-                                for attempt in range(15):
-                                    if self._click_voice_button(page, log_labels=(attempt == 6)):
+                                for attempt in range(10):
+                                    if self._click_voice_button(page, log_labels=(attempt == 4)):
                                         clicked = True
                                         break
                                     time.sleep(1)
@@ -719,7 +720,7 @@ class ClaudeVoice:
                 log(f"Visible buttons on the Claude page: {r['labels']}")
             if r["found"]:
                 loc = page.locator("[data-jarvis-pick]").first
-                loc.click(timeout=5000)
+                loc.click(timeout=3000)
                 log("Claude voice mode button clicked")
                 return True
         except Exception as e:
