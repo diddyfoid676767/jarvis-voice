@@ -606,6 +606,8 @@ def clean_reply(text):
             continue
         if re.fullmatch(r"\d+\s+(second|minute|hour|day)s?\s+ago|\d{1,2}:\d{2}\s*[AaPp][Mm]|just now|now|(Copy|Retry|Edit|Read aloud|Good response|Bad response)", t, re.I):
             continue
+        if re.match(r"(Searched|Searching|Fetched|Fetching|Ran|Running|Used|Using|Read|Reading|Looked|Looking|Thought|Thinking|Creating|Created|Edited|Editing|Wrote|Writing|Loaded|Loading|Checked|Checking|Visited|Browsing|Web search|Show (more|less))\b[^.!?]{0,70}$", t):
+            continue       # tool-use lines such as "Searched the web"
         if out and out[-1] == t:
             continue
         if t in out[-3:]:      # the page repeats the reply for screen readers
@@ -1043,7 +1045,16 @@ class ClaudeVoice:
       const last = (n) => n.length ? n[n.length-1].innerText.trim() : "";
       const me = pick(['[data-testid="user-message"]']);
       const ai = pick(['.font-claude-response', '.font-claude-message', '[data-testid="assistant-message"]']);
-      return { user: last(me), ai: last(ai), count: ai.length };
+      // Claude's reply only: keep real text (paragraphs, bullets, headings) and skip tool-use / search / thinking blocks.
+      const skip = 'button,[role="button"],details,summary,[data-testid*="tool" i],[class*="tool" i],[class*="thinking" i],[class*="search" i],[class*="artifact" i]';
+      const speech = (node) => {
+        if (!node) return "";
+        const parts = [...node.querySelectorAll('p,li,h1,h2,h3,h4')].filter(e => !e.closest(skip) && !(e.tagName === 'P' && e.closest('li'))
+          && !(e.tagName === 'LI' && e.querySelector('li') && false));
+        const txt = parts.map(e => e.innerText.trim()).filter(Boolean).join("\n");
+        return txt || node.innerText.trim();
+      };
+      return { user: last(me), ai: ai.length ? speech(ai[ai.length-1]) : "", count: ai.length };
     }"""
 
     PICK_JS = """([patterns, preferLast]) => {
