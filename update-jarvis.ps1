@@ -35,7 +35,7 @@ function Ensure-NotesShortcut {
 function Sync-Dashboard($hdr, $base) {
   try {
     $dd = "C:\Dashboard"; if (-not (Test-Path $dd)) { return }
-    $dfiles = "dashboard.html", "garmin-helper.ps1", "start-garmin-helper.cmd", "set-calendar.ps1", "SET-CALENDAR.cmd"
+    $dfiles = "dashboard.html", "garmin-helper.ps1", "start-garmin-helper.cmd", "set-calendar.ps1", "SET-CALENDAR.cmd", "garmin-fetch.py"
     $t = Join-Path $env:TEMP ("dash-update-" + [guid]::NewGuid()); New-Item -ItemType Directory -Path $t | Out-Null
     foreach ($f in $dfiles) { Invoke-WebRequest -UseBasicParsing -Headers $hdr -Uri ($base + "dashboard/" + $f + "?t=" + [guid]::NewGuid()) -OutFile (Join-Path $t $f) -TimeoutSec 60 }
     $helperChanged = $false; $changed = @()
