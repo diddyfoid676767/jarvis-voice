@@ -480,7 +480,7 @@ async function pollJarvis() {
 }
 
 tick(); setInterval(tick, 1000);
-pollJarvis(); setInterval(pollJarvis, 1000); setInterval(renderTimers, 500);
+pollJarvis(); setInterval(pollJarvis, 350); setInterval(renderTimers, 500);
 loadWeather();
 loadCalendar();
 loadHealth(); setInterval(loadHealth, 10*60000);
