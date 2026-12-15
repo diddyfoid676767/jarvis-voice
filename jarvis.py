@@ -160,12 +160,12 @@ class Display:
         self.timers = []  # list of dicts {label, endsAt(datetime)}
         threading.Thread(target=self._sender, daemon=True).start()
 
-    def show(self, state, heard="", title="", text="", icon="", seconds=None, mode=""):
+    def show(self, state, heard="", title="", text="", icon="", seconds=None, mode="", images=None):
         with self.lock:
             self.id += 1
             self.latest = {
                 "id": self.id, "state": state, "heard": heard, "title": title,
-                "text": text, "icon": icon, "mode": mode,   # mode: only used by state "chat" (listening / thinking / speaking)
+                "text": text, "icon": icon, "mode": mode, "images": images or [],   # mode: only used by state "chat" (listening / thinking / speaking)
                 "showSeconds": seconds or S["showSeconds"],
                 "timers": [{"label": t["label"], "endsAt": t["endsAt"].isoformat(timespec="seconds")}
                            for t in self.timers],
@@ -480,6 +480,67 @@ def skill_lookup(topic):
     spoken = " ".join(sentences[:2]) or f"I found {title}, but there's no summary."
     shown = " ".join(sentences[:3])
     return spoken, s.get("title", title), shown[:320], "🔎"
+
+
+# ---- show me pictures (free Wikipedia / Wikimedia Commons; no key, only the subject you asked for is sent)
+SHOW_SKIP = r"\b(timers?|time|date|weather|forecast|temperature|timetable|schedule|steps|sleep|heart|watch|calendar|classes|lessons?)\b"
+SHOW_RE = (r"\b(?:show me|show us|pull up|bring up|put up|display|let me see|can i see|i want to see)\s+"
+           r"(?:me\s+)?(?:some\s+|a few\s+|a\s+|an\s+|the\s+)?(?:(?:pictures?|photos?|images?|pics?|photographs?)\s+(?:of|for)\s+(?:a\s+|an\s+|the\s+)?|what\s+(?:a\s+|an\s+|the\s+)?)?(.+)")
+
+def show_topic(t):
+    """'show me pictures of the Eiffel Tower' -> 'eiffel tower'; None if this isn't a picture request."""
+    m = re.search(SHOW_RE, t)
+    if not m:
+        return None
+    topic = re.sub(r"\b(looks? like|please|on the (?:screen|tv))\b", "", m.group(1)).strip(" .?!,")
+    if not topic or re.search(SHOW_SKIP, topic) or re.match(r"(how|why|when|where|if|whether)\b", topic) or len(topic.split()) > 8:
+        return None
+    return topic
+
+
+def find_images(topic, want=4):
+    """Returns [{'url','caption'}] from Wikipedia's lead picture plus Wikimedia Commons search results."""
+    out, seen = [], set()
+    def add(url, cap):
+        if url and url not in seen and re.search(r"\.(jpe?g|png|webp)(\?|$)", url, re.I):
+            seen.add(url); out.append({"url": url, "caption": (cap or topic)[:90]})
+    try:
+        found = get_json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+            {"action": "opensearch", "search": topic, "limit": 1, "namespace": 0, "format": "json"}))
+        if found[1]:
+            sm = get_json("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(found[1][0].replace(" ", "_")))
+            img = sm.get("originalimage") or sm.get("thumbnail") or {}
+            src = img.get("source", "")
+            # ask Wikimedia for a screen-sized copy rather than a huge original
+            src = re.sub(r"^(https://upload\.wikimedia\.org/wikipedia/(?:commons|en))/([0-9a-f]/[0-9a-f]{2})/([^/]+)$",
+                         lambda mm: f"{mm.group(1)}/thumb/{mm.group(2)}/{mm.group(3)}/1280px-{mm.group(3)}", src)
+            add(src, sm.get("title"))
+    except Exception as e:
+        log(f"Wikipedia picture lookup problem: {str(e)[:100]}")
+    try:
+        r = get_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+            {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 14,
+             "gsrsearch": topic + " filetype:bitmap", "prop": "imageinfo", "iiprop": "url|mime|size", "iiurlwidth": 1280}))
+        pages = sorted((r.get("query", {}).get("pages", {})).values(), key=lambda p: p.get("index", 99))
+        for p in pages:
+            ii = (p.get("imageinfo") or [{}])[0]
+            if ii.get("mime") not in ("image/jpeg", "image/png") or ii.get("width", 0) < 800:
+                continue
+            cap = re.sub(r"^File:|\.\w+$", "", p.get("title", "")).replace("_", " ")
+            add(ii.get("thumburl") or ii.get("url"), cap)
+            if len(out) >= want:
+                break
+    except Exception as e:
+        log(f"Commons picture lookup problem: {str(e)[:100]}")
+    return out[:want]
+
+
+def skill_images(topic):
+    imgs = find_images(topic)
+    if not imgs:
+        return (f"My apologies, I couldn't find any pictures of {topic}.", topic.title(), "No pictures found", "🖼️", [])
+    log(f"Showing {len(imgs)} picture(s) of '{topic}'")
+    return (f"Here you are. Pictures of {topic}.", topic.title(), "", "🖼️", imgs)
 
 
 # ---- timers
@@ -1386,6 +1447,9 @@ def answer(heard):
         return None
     if "timer" in t or re.search(r"\b(remind me in|countdown)\b", t):
         return skill_timer(t.strip(), heard)
+    topic = show_topic(t)
+    if topic:
+        return skill_images(topic)
     if re.search(r"\bwhat( is|'s|s)? the time\b|\bwhat time\b|\btime is it\b", t):
         return f"It is {say_time(n)}, {name}.", "Time", say_time(n), "🕐"
     if re.search(r"\b(date|what day)\b", t):
@@ -1607,9 +1671,13 @@ def main():
                 if result is None:
                     DISPLAY.show("idle")
                 else:
-                    spoken, title, shown, icon = result
+                    spoken, title, shown, icon = result[:4]
+                    pics = result[4] if len(result) > 4 else None
                     if not CLAUDE.active:   # during a Claude chat the TV keeps the talk screen
-                        DISPLAY.show("answer", heard=heard, title=title, text=shown, icon=icon)
+                        if pics:
+                            DISPLAY.show("gallery", heard=heard, title=title, icon=icon, images=pics, seconds=max(20, 7 * len(pics)))
+                        else:
+                            DISPLAY.show("answer", heard=heard, title=title, text=shown, icon=icon)
                     if spoken:
                         VOICE.say(spoken)
 
