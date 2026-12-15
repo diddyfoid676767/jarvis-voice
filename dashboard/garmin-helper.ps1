@@ -124,8 +124,13 @@ function Get-Health {
   try { $sum = Garmin "/usersummary-service/v2/dailysummaries?startDate=$from&endDate=$today" } catch { $problems += "steps/heart: $(Explain $_)"; Log "Summary: $(Explain $_)" }
   try { $sleep = Garmin "/sleep-service/sleep/dailySleepSummariesByDate?startDate=$from&endDate=$today" } catch { $problems += "sleep: $(Explain $_)"; Log "Sleep: $(Explain $_)" }
 
-  $steps = Find $sum @("totalSteps", "steps", "stepCount")
-  $rhr   = Find $sum @("restingHeartRate", "restingHeartRateValue", "restingHR")
+  # Garmin's daily summary: data[] newest day first, with movement.steps.value and heartRate.restingValue
+  $days = @(); if ($sum -and $sum.data) { $days = @($sum.data | Sort-Object { [string]$_.calendarDate } -Descending) }
+  $steps = $null; $rhr = $null
+  foreach ($d in $days) { if ($null -eq $steps -and $d.movement -and $d.movement.steps -and $null -ne $d.movement.steps.value) { $steps = $d.movement.steps.value } }
+  foreach ($d in $days) { if ($null -eq $rhr -and $d.heartRate -and $null -ne $d.heartRate.restingValue) { $rhr = $d.heartRate.restingValue } }
+  if ($null -eq $steps) { $steps = Find $sum @("totalSteps", "stepCount") }
+  if ($null -eq $rhr)   { $rhr   = Find $sum @("restingHeartRate", "restingHeartRateValue", "restingHR") }
   $secs  = Find $sleep @("sleepTimeSeconds", "totalSleepSeconds", "sleepDurationSeconds", "durationInSeconds")
   if ($null -eq $secs) {
     $parts = @("deepSleepSeconds", "lightSleepSeconds", "remSleepSeconds") | ForEach-Object { Find $sleep @($_) } | Where-Object { $null -ne $_ }
