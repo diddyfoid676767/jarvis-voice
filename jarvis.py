@@ -38,7 +38,7 @@ DEFAULTS = {
     "activeFrom": "07:00",        # Jarvis wakes up (and gives a morning hello)
     "activeUntil": "21:30",       # Jarvis goes quiet for the night (timers still ring)
     "morningHello": True,
-    "autoDeleteChats": False,     # delete the chat Jarvis opened when it closes (best effort, off by default)
+    "autoDeleteChats": True,      # delete the chat Jarvis opened when it closes (best effort; if it fails the chat just stays in history)
     "persona": ("You are Jarvis, Eli's voice assistant on a TV in their bedroom in Yarraville, Melbourne. "
                 "Eli is a student at Westbourne Grammar School starting Year 12 (VCE) in 2027. "
                 "Eli talks out loud and you reply out loud: keep answers to one to three plain spoken sentences, "
