@@ -620,6 +620,20 @@ class ClaudeVoice:
         if self.error:
             raise RuntimeError(self.error)
 
+    def finish_speaking(self, started, max_wait=20.0):
+        """After 'end chat': let Claude finish saying goodbye before the window is closed.
+        Waits (up to a few seconds) for a reply to start, then until it has had time to be spoken."""
+        t0 = started
+        while time.time() - t0 < max_wait:
+            time.sleep(0.3)
+            began = getattr(self, "last_ai_change", 0) > t0
+            if not began:
+                if time.time() - t0 > 5.0:   # Claude never answered: just close
+                    return
+                continue
+            if time.time() > getattr(self, "last_activity", 0) + 1.0:   # reply finished and has been spoken
+                return
+
     def stop(self):
         if self.state == "open":
             self.closed = threading.Event()
@@ -781,6 +795,7 @@ class ClaudeVoice:
                             self.last_activity = now_t + len(cur[1]) / 14.0   # allow time for it to be spoken aloud
                         if cur[0] != shown[0]: user_changed_at = now_t
                         if cur[1] != shown[1]: ai_changed_at = now_t
+                        if cur[1] != shown[1]: self.last_ai_change = now_t
                         shown = cur
                         # What the TV shows: you talking (listening), Claude working (thinking), Claude talking (speaking)
                         if user_changed_at > ai_changed_at and now_t - user_changed_at < 40:
@@ -1385,7 +1400,9 @@ def main():
                     except Exception:
                         pass
                 if said_end:
-                    log("Close phrase heard. Closing Claude.")
+                    log("Close phrase heard. Letting Claude finish saying goodbye, then closing.")
+                    CLAUDE.finish_speaking(time.time())
+                    log("Closing Claude.")
                     CLAUDE.stop(); DISPLAY.show("idle"); chime("done")
                     while not audio.empty():
                         audio.get_nowait()
