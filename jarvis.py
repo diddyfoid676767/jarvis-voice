@@ -1002,6 +1002,8 @@ class ClaudeVoice:
                             if not clicked:
                                 raise RuntimeError("Couldn't find Claude's voice button")
                             self.state = "open"
+                            self.end_requested = False
+                            self._pics_done = ""      # so the same command said in a new chat still works
                             self.closing = False
                             self.opened_at = time.time()
                             shown = ("", "")
@@ -1082,7 +1084,10 @@ class ClaudeVoice:
                                 and now_t - user_changed_at > 1.0:
                             self._pics_done = cur[0]
                             topic = show_topic(" " + cur[0].lower() + " ")
-                            if re.search(PAUSE_RE, cur[0].lower()):
+                            if re.search(r"\bgood ?bye for now\b", cur[0].lower()):
+                                log(f"Close phrase read from the chat ({cur[0][:60]!r})")
+                                self.end_requested = True
+                            elif re.search(PAUSE_RE, cur[0].lower()):
                                 log(f"Pause requested ({cur[0][:60]!r})")
                                 self.pause_requested = True
                             elif topic:
@@ -2098,6 +2103,9 @@ def main():
                         audio.get_nowait()
                     wake.reset()
                     continue
+                if getattr(CLAUDE, "end_requested", False):
+                    CLAUDE.end_requested = False
+                    said_end, heard_txt = True, "(read from the chat)"
                 if said_end:
                     log(f"Close phrase heard ({heard_txt!r}). Letting Claude finish saying goodbye, then closing.")
                     CLAUDE.finish_speaking(time.time())
