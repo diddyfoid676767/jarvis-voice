@@ -562,13 +562,26 @@ class ClaudeVoice:
                                 page.goto(S["claudeUrl"])
                                 page.wait_for_load_state("domcontentloaded")
                             self._send_persona(page)
-                            in_thread = S["newThreadEachTime"] and self._new_thread(page)
+                            in_thread = bool(S["newThreadEachTime"]) and self._new_thread(page)
                             clicked = False
                             for attempt in range(25):
-                                if self._click_voice_button(page, log_labels=(attempt in (3, 15)), prefer_last=in_thread):
+                                # Try the new thread's voice button first. If it isn't there after a few
+                                # seconds, fall back to the page's normal voice button (how it worked before).
+                                last = in_thread and attempt < 8
+                                if self._click_voice_button(page, log_labels=(attempt in (3, 15)), prefer_last=last):
                                     clicked = True
                                     break
                                 time.sleep(1)
+                            if not clicked and in_thread:
+                                log("Voice button missing after starting a new thread; reloading the page and using the main chat")
+                                page.goto(S["claudeUrl"])
+                                page.wait_for_load_state("domcontentloaded")
+                                time.sleep(2)
+                                for attempt in range(15):
+                                    if self._click_voice_button(page, log_labels=(attempt == 6)):
+                                        clicked = True
+                                        break
+                                    time.sleep(1)
                             if not clicked:
                                 raise RuntimeError("Couldn't find Claude's voice button")
                             self.state = "open"
