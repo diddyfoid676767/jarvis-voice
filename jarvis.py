@@ -531,6 +531,27 @@ def skill_timer(text, heard):
 
 
 # ------------------------------------------------------------------ Claude voice mode (hands-off)
+def clean_reply(text):
+    """Tidies Claude's reply text for the TV: drops the screen-reader prefix, icon glyphs, button/time lines and repeats."""
+    text = re.sub("[\ue000-\uf8ff]", "", text or "")
+    text = re.sub(r"^\s*Claude responded:?\s*", "", text)
+    out = []
+    for ln in text.splitlines():
+        t = ln.strip()
+        if not t:
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        if re.fullmatch(r"\d+\s+(second|minute|hour|day)s?\s+ago|\d{1,2}:\d{2}\s*[AaPp][Mm]|(Copy|Retry|Edit|Read aloud|Good response|Bad response)", t):
+            continue
+        if out and out[-1] == t:
+            continue
+        if t in out[-3:]:      # the page repeats the reply for screen readers
+            continue
+        out.append(t)
+    return "\n".join(out).strip()
+
+
 class ClaudeVoice:
     """Opens Claude's voice mode in its own Chrome window, hands-free.
 
@@ -768,7 +789,7 @@ class ClaudeVoice:
                             mode = "speaking"
                         else:
                             mode = "listening"
-                        text = cur[1]
+                        text = clean_reply(cur[1])
                         if len(text) > 420:
                             text = text[:420].rsplit(" ", 1)[0] + "..."
                         heard_txt = "" if cur[0].startswith("You are Jarvis") else cur[0][:140]   # don't show the hidden intro message
