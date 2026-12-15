@@ -10,6 +10,19 @@ $Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps
 $Log    = Join-Path $Dest "update.log"
 function Log($m) { "$(Get-Date -Format s)  $m" | Add-Content -Path $Log }
 function Tell($m) { if ($Interactive) { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($m, "Jarvis update", "OK", "Information") } }
+
+# Make sure the "Jarvis notes" desktop shortcut exists (opens memory.txt in Notepad)
+function Ensure-NotesShortcut {
+  try {
+    $mem = Join-Path $Dest "memory.txt"
+    if (-not (Test-Path $mem)) { "# Jarvis notes. One fact per line. Lines starting with # are ignored. Keep it short." | Set-Content -Path $mem }
+    $lnkPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "Jarvis notes.lnk"
+    if (-not (Test-Path $lnkPath)) {
+      $l = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
+      $l.TargetPath = "notepad.exe"; $l.Arguments = "`"$mem`""; $l.Save()
+    }
+  } catch {}
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 try {
   # Ask GitHub for the newest commit (more reliable than a cached file), with caching switched off.
@@ -26,6 +39,7 @@ try {
   }
   $localFile = Join-Path $Dest "VERSION"
   $local = if (Test-Path $localFile) { (Get-Content $localFile -Raw).Trim() } else { "" }
+  Ensure-NotesShortcut
   if ($remote -eq $local) { Log "Already up to date ($local)"; Tell "Jarvis is already up to date ($local)."; exit 0 }
   Log "Updating $local -> $remote"
   $tmp = Join-Path $env:TEMP ("jarvis-update-" + [guid]::NewGuid())

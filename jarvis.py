@@ -88,6 +88,29 @@ S = load_settings()
 UA = {"User-Agent": "JarvisHomeDashboard/1.0 (personal use)"}
 
 
+MEMORY_FILE = os.path.join(HERE, "memory.txt")
+MEMORY_TEMPLATE = """# Jarvis notes. One fact per line. Jarvis tells Claude these at the start of every chat.
+# Lines starting with # are ignored. Keep it short (a few lines): longer notes use more of your Claude allowance.
+# Examples:
+# Favourite AFL team: Western Bulldogs
+# Usually catches the train from Yarraville station
+"""
+
+
+def load_memory(limit=1200):
+    try:
+        if not os.path.exists(MEMORY_FILE):
+            with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+                f.write(MEMORY_TEMPLATE)
+            return ""
+        with open(MEMORY_FILE, encoding="utf-8-sig") as f:
+            lines = [ln.strip() for ln in f if ln.strip() and not ln.strip().startswith("#")]
+        return " ".join(lines)[:limit]
+    except Exception as e:
+        log(f"Couldn't read memory.txt: {e!r}")
+        return ""
+
+
 def get_json(url, timeout=8):
     req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -745,6 +768,10 @@ class ClaudeVoice:
         text = (S.get("persona") or "").strip()
         if not text:
             return
+        notes = load_memory()
+        if notes:
+            text += (" Things to remember about Eli (from their own notes file): " + notes +
+                     " Use these naturally when relevant; don't recite them.")
         try:
             box = None
             for _ in range(15):
