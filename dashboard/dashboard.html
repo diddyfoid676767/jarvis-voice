@@ -10,40 +10,40 @@
   * { box-sizing:border-box; margin:0; min-width:0; }
   html,body { height:100%; background:var(--bg); color:var(--text); font-family:"Segoe UI",system-ui,sans-serif; overflow:hidden; cursor:none; }
   .grid { height:100vh; display:grid; gap:2vh 2vw; padding:3vh 2.5vw; transition:opacity 3s;
-          grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); grid-template-rows:auto 1fr 1fr;
-          grid-template-areas:"clock weather" "today weather" "today overview"; }
+          grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
+          grid-template-areas:"clock weather" "today overview"; }
   body.night .grid { opacity:var(--night, .45); }
-  .card { background:var(--card); border-radius:2vh; padding:3vh 2vw; overflow:hidden; }
+  .card { background:var(--card); border-radius:2vh; padding:2.4vh 2vw; overflow:hidden; }
   .label { font-size:2.2vh; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin-bottom:1.5vh; }
-  #clock-card { grid-area:clock; }
+  #clock-card { grid-area:clock; display:flex; flex-direction:column; justify-content:center; }
   #time { font-size:18vh; font-weight:200; line-height:1; font-variant-numeric:tabular-nums; }
   #time small { font-size:6vh; color:var(--dim); margin-left:1vw; }
   #date { font-size:4.5vh; color:var(--accent); margin-top:1vh; }
   #weather-card { grid-area:weather; }
   #wnow { display:flex; align-items:center; gap:2vw; }
-  #wicon { font-size:14vh; line-height:1; }
-  #wtemp { font-size:15vh; font-weight:200; line-height:1; }
+  #wicon { font-size:10vh; line-height:1; }
+  #wtemp { font-size:11vh; font-weight:200; line-height:1; }
   #wdesc { font-size:4vh; } #wfeel { font-size:2.8vh; color:var(--dim); margin-top:.5vh; }
-  #forecast { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1vw; margin-top:3vh; }
-  .day { background:var(--tile); border-radius:1.5vh; padding:2vh 1vw; text-align:center; }
-  .day .d { font-size:2.8vh; color:var(--dim); } .day .i { font-size:6vh; margin:.5vh 0; }
+  #forecast { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1vw; margin-top:2vh; }
+  .day { background:var(--tile); border-radius:1.5vh; padding:1.2vh 1vw; text-align:center; }
+  .day .d { font-size:2.6vh; color:var(--dim); } .day .i { font-size:5vh; margin:.3vh 0; }
   .day .t { font-size:3.2vh; } .day .t span { color:var(--dim); } .day .r { font-size:2.4vh; color:var(--blue); margin-top:.5vh; }
   #today-card { grid-area:today; display:flex; flex-direction:column; }
   #timetable { flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center;
                border:.4vh dashed #2c3648; border-radius:1.5vh; color:var(--dim); font-size:3.4vh; padding:2vh; }
   #timetable small { font-size:2.4vh; margin-top:1vh; }
   #timetable.full { border-color:transparent; align-items:stretch; justify-content:flex-start; color:var(--text); }
-  .lesson { display:flex; gap:2vw; font-size:4vh; padding:1vh 0; text-align:left; border-top:1px solid var(--line); }
+  .lesson { display:flex; gap:2vw; font-size:3.4vh; padding:.7vh 0; text-align:left; border-top:1px solid var(--line); }
   .lesson:first-child { border-top:0; }
-  .lesson .when { color:var(--dim); width:14vw; flex:none; }
+  .lesson .when { color:var(--dim); width:12vw; flex:none; }
   .lesson.done { opacity:.4; }
   .lesson.now { color:var(--accent); font-weight:600; } .lesson.now .when { color:var(--accent); }
   .dayhead { font-size:2.2vh; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin:1.4vh 0 .2vh; text-align:left; }
-  .lesson.small { font-size:2.8vh; padding:.5vh 0; }
+  .lesson.small { font-size:2.6vh; padding:.3vh 0; }
   .lesson.small .when { width:11vw; }
   #overview-card { grid-area:overview; }
-  #greeting { font-size:5vh; margin-bottom:2vh; }
-  .row { display:flex; justify-content:space-between; gap:1vw; font-size:3.6vh; padding:1vh 0; border-top:1px solid var(--line); }
+  #greeting { font-size:4vh; margin-bottom:1vh; }
+  .row { display:flex; justify-content:space-between; gap:1vw; font-size:3vh; padding:.6vh 0; border-top:1px solid var(--line); }
   .row b { color:var(--accent); font-weight:500; } .row em { color:var(--dim); font-style:normal; font-size:2.8vh; margin-left:1vw; }
   .watch { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1vw; margin-top:1.5vh; }
   .watch div { background:var(--tile); border-radius:1.5vh; padding:1.5vh 1vw; text-align:center; font-size:2.4vh; color:var(--dim); }
@@ -352,23 +352,28 @@ function lessonHtml(l, live, small) {
     <span class="when">${l.allDay ? "All day" : esc(fmt12(l.start))}</span><span>${esc(l.title)}${l.room ? " · "+esc(l.room) : ""}</span></div>`;
 }
 function renderTimetable(force) {
-  const key = dayStr(0) + "|" + calState + "|" + calIcs.length;
+  const key = dayStr(0) + "|" + calState + "|" + calIcs.length + "|" + nowHM();   // redraws each minute so finished events drop off
   if (!force && key === shownKey) return; shownKey = key;
   const box = $("timetable");
   if (!CONFIG.timetable.length && calState !== "ok") {
     box.className = ""; box.innerHTML = calState === "off" ? "Calendar not connected<small>Run SET-CALENDAR.cmd on this laptop</small>" : "Loading your calendar…"; return;
   }
-  const today = calendarDay(0);
-  let html = today.length ? today.map(l => lessonHtml(l, true)).join("") : "Nothing on today 🎉";
-  const names = ["Tomorrow"];
+  const hm = nowHM();
+  const left = calendarDay(0).filter(l => l.allDay || l.end >= hm);          // only what's still to come (or happening now)
+  const MAX = 5, shown = left.slice(0, MAX), hidden = left.length - shown.length;
+  let html = shown.length ? shown.map(l => lessonHtml(l, true)).join("") : "Nothing else today 🎉";
+  if (hidden > 0) html += `<div class="dayhead" style="margin-top:.6vh">+ ${hidden} more later</div>`;
   let more = "";
-  for (let i = 1; i <= CONFIG.calendarDaysAhead; i++) {
-    const ev = calendarDay(i); if (!ev.length) continue;
-    const name = i === 1 ? "Tomorrow" : new Date(dayStr(i)+"T12:00:00").toLocaleDateString("en-AU",{weekday:"long"});
-    more += `<div class="dayhead">${esc(name)}</div>` + ev.slice(0,3).map(l => lessonHtml(l, false, true)).join("");
+  if (shown.length <= 4) {
+    let used = 0;
+    for (let i = 1; i <= CONFIG.calendarDaysAhead && used < 2; i++) {
+      const ev = calendarDay(i); if (!ev.length) continue; used++;
+      const name = i === 1 ? "Tomorrow" : new Date(dayStr(i)+"T12:00:00").toLocaleDateString("en-AU",{weekday:"long"});
+      more += `<div class="dayhead">${esc(name)}</div>` + ev.slice(0, 2).map(l => lessonHtml(l, false, true)).join("");
+    }
   }
   box.className = "full";
-  box.innerHTML = html + (more ? `<div class="dayhead" style="margin-top:2vh">Coming up</div>` + more : "");
+  box.innerHTML = html + (more ? `<div class="dayhead" style="margin-top:1.4vh">Coming up</div>` + more : "");
 }
 function highlightLesson(n) {
   renderTimetable();
