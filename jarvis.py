@@ -1884,7 +1884,7 @@ def run_voice_command(said):
             and not re.match(r"(?:it|that|this|something|anything|some|a|an|my|me|back|again|next|previous|the)\b", m.group(1)) \
             and (DISPLAY.panel.get("kind") == "spotify" or os.path.exists(os.path.join(HERE, "spotify-keys.json"))
                  or os.path.exists(os.path.join(os.path.dirname(HERE), "spotify-key.txt"))):
-        q = m.group(1).strip()
+        q = re.sub(r"^(?:some|a bit of|a little)\s+", "", m.group(1).strip())
         if 1 <= len(q.split()) <= 8:
             return "spotify" if play_spotify(q) else None
     m = re.search(TV_RE, t)
