@@ -966,6 +966,13 @@ class ClaudeVoice:
                         if cur[1] != shown[1]: ai_changed_at = now_t
                         if cur[1] != shown[1]: self.last_ai_change = now_t
                         shown = cur
+                        # "show me pictures of ..." said during a chat: put the pictures on the TV (Claude keeps talking as normal)
+                        if cur[0] and not cur[0].startswith("You are Jarvis") and cur[0] != getattr(self, "_pics_done", "") \
+                                and now_t - user_changed_at > 1.0:
+                            self._pics_done = cur[0]
+                            topic = show_topic(" " + cur[0].lower() + " ")
+                            if topic:
+                                threading.Thread(target=self._show_pictures, args=(topic, cur[0][:140]), daemon=True).start()
                         # What the TV shows: you talking (listening), Claude working (thinking), Claude talking (speaking)
                         if self.meter_ok:
                             speaking_now = now_t < self.speaking_until      # real sound from Claude's window
@@ -993,6 +1000,16 @@ class ClaudeVoice:
         finally:
             self.state = "closed"
             self.closed.set()
+
+    def _show_pictures(self, topic, heard):
+        try:
+            res = skill_images(topic)
+            if len(res) > 4 and res[4] and self.state == "open":
+                DISPLAY.show("gallery", heard=heard, title=res[1], icon=res[3], images=res[4], seconds=max(20, 7 * len(res[4])))
+            else:
+                log(f"No pictures to show for '{topic}'")
+        except Exception as e:
+            log(f"Picture lookup failed: {str(e)[:120]}")
 
     def _chrome(self):
         import shutil

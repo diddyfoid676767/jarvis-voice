@@ -621,13 +621,16 @@ function galleryShow(m) {
   if (galList.length > 1) galTimer = setInterval(() => { galIdx = (galIdx + 1) % galList.length; galShowImage(galIdx); }, 6500);
   galHideAt = Date.now() + (Number(m.showSeconds) || 25) * 1000;
 }
-let galHideAt = 0;
-function galleryHide() { document.body.classList.remove("busy"); clearInterval(galTimer); galTimer = null; galHideAt = 0; $("gallery").classList.remove("on"); }
+let galHideAt = 0, lastChat = null;
+function galleryHide() { document.body.classList.remove("busy"); clearInterval(galTimer); galTimer = null; galHideAt = 0; $("gallery").classList.remove("on");
+  if (lastChat) { const m = lastChat; lastChat = null; showJarvis(m); } }      // back to the talk screen if the chat is still going
 
 function showJarvis(m) {
   const st = m.state || "idle";
   if (st === "gallery") { $("answer").classList.remove("on"); $("chat").classList.remove("on"); document.body.classList.add("busy"); galleryShow(m); return; }
-  if (st !== "gallery" && galHideAt) galleryHide();      // anything new (listening, a chat, idle...) closes the pictures
+  if (st === "chat" && galHideAt) { lastChat = m; return; }   // pictures stay up while the chat carries on underneath
+  if (st !== "gallery" && galHideAt) galleryHide();      // anything else (listening, idle...) closes the pictures
+  lastChat = st === "chat" ? m : null;
   $("pill").textContent = st === "thinking" ? "Thinking…" : "Listening…";
   $("pill").classList.toggle("on", st === "listening" || st === "thinking");
   const chatOn = st === "chat";
