@@ -47,14 +47,12 @@ DEFAULTS = {
                 "no lists or markdown. Personality: calm, dry, polite, quietly witty, like a well-mannered British butler. "
                 "Use Australian context (Melbourne time, Celsius, kilometres, AUD, Australian spelling). "
                 "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
-                "Whenever I start talking to you in voice mode, begin your first spoken reply with a very short greeting that uses my name, "
-                "and make it different every time (vary the wording, fit the time of day, stay in the butler style), then answer what I said. "
-                "If all I said was 'Hey Jarvis' or similar, just give the greeting. Only do this for the first reply of a voice chat. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
+    "wakeGreeting": True,         # Jarvis says a different greeting with your name each time
     "wakeChime": False,           # off: Claude greets you by name instead of a tone
     "chimeVolume": 0.6,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
@@ -241,6 +239,25 @@ class Voice:
 
 
 VOICE = Voice()
+
+_last_greeting = [""]
+
+
+def pick_greeting():
+    """A short butler-style greeting using the name, different each time and fitting the time of day."""
+    import random
+    n = S["name"]
+    h = dt.datetime.now().hour
+    part = "Good morning" if h < 12 else ("Good afternoon" if h < 17 else "Good evening")
+    options = [f"{part}, {n}.", f"At your service, {n}.", f"Yes, {n}?", f"I'm listening, {n}.",
+               f"Right here, {n}.", f"How may I help, {n}?", f"{part}, {n}. What can I do for you?",
+               f"Ready when you are, {n}.", f"Go ahead, {n}.", f"At your disposal, {n}.",
+               f"Hello again, {n}.", f"Always a pleasure, {n}.", f"What do you need, {n}?", f"Standing by, {n}."]
+    options = [o for o in options if o != _last_greeting[0]]
+    choice = random.choice(options)
+    _last_greeting[0] = choice
+    return choice
+
 
 
 _CHIMES = {}
@@ -1265,6 +1282,10 @@ def main():
                 continue
             if S["wakeChime"]:
                 chime("wake")
+            greet_thread = None
+            if S["wakeGreeting"]:
+                greet_thread = threading.Thread(target=lambda: VOICE.say(pick_greeting()), daemon=True)
+                greet_thread.start()   # speaks while Claude's voice chat is getting ready
             DISPLAY.show("listening")
             while not audio.empty():  # throw away the "hey jarvis" part
                 audio.get_nowait()
@@ -1279,6 +1300,9 @@ def main():
                     DISPLAY.show("answer", title=title, text=shown, icon=icon, seconds=20)
                     if spoken:
                         VOICE.say(spoken)
+                if greet_thread is not None:
+                    greet_thread.join(timeout=8)
+                    time.sleep(0.4)
                 while not audio.empty():
                     audio.get_nowait()
                 wake.reset()
