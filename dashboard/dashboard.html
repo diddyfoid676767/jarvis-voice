@@ -191,8 +191,11 @@
 
   /* ---- Reply looks (CONFIG.replyStyle): plain | bar | card | light ---- */
   body.rs-bar #c-text { text-align:left; border-left:.7vh solid #ffc65a; border-radius:.4vh; padding:.4vh 0 .4vh 2.4vw; }
-  body.rs-card #c-text { background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.2); border-radius:2.6vh; padding:2.4vh 2.8vw;
-                         box-shadow:inset 0 .15vh 0 rgba(255,255,255,.25); }
+  body.rs-card #c-text { background:linear-gradient(90deg,transparent,#ffd27a 20%,#ffc65a 50%,#ffd27a 80%,transparent) top center/72% .3vh no-repeat,
+                         linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.04));
+                         border:1px solid rgba(255,214,130,.34); border-radius:2.6vh; padding:2.8vh 2.8vw 2.4vh;
+                         box-shadow:0 0 3vh rgba(255,190,80,.10), inset 0 .15vh 0 rgba(255,236,190,.28); }
+  body.rs-card #c-text li .n { color:#ffc65a; }
   body.rs-light #c-text { background:#f3ede4; color:#2a2230; border-radius:3.6vh 3.6vh 3.6vh .8vh; padding:2.4vh 2.8vw; font-weight:400; box-shadow:0 1.5vh 5vh rgba(0,0,0,.45); }
   body.rs-light #c-text li::before { background:#b9741f; box-shadow:none; } body.rs-light #c-text li .n { color:#b9741f; }
 </style>
@@ -239,7 +242,7 @@
 // Never put passwords, API keys or secret links in this file.
 const CONFIG = {
   glassPalette: "sunset",   // glass colours: auto (changes through the day) | dusk | aurora | sunset | ocean | sunrise  (or ?palette=aurora)
-  replyStyle: "plain",   // how Jarvis's reply looks on the talk screen: plain | bar | card | light  (or add ?reply=bar to the address to try one)
+  replyStyle: "card",   // how Jarvis's reply looks on the talk screen: plain | bar | card | light  (or add ?reply=bar to the address to try one)
   theme: "glass",   // classic | glass | minimal | hud  (or add ?theme=glass to the address to try one)
   placeName: "Yarraville",
   latitude: -37.815, longitude: 144.889,   // find yours at open-meteo.com
