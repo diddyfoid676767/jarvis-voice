@@ -789,8 +789,10 @@ function spotifyOpen(uri) {
   });
 }
 function handlePanel(p) {
-  if (!p || p.id === panelId) return;
-  panelId = p.id;
+  if (!p) return;
+  const sig = [p.id, p.kind, p.uri, p.url, p.command].join("|");   // not just the id: Jarvis restarts its counter, which would hide a new command
+  if (sig === panelId) return;
+  panelId = sig;
   const cmd = p.command || "open";
   if (cmd === "close" || p.kind === "none") { panelHide(); return; }
   if (cmd === "open") {
