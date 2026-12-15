@@ -50,7 +50,7 @@ DEFAULTS = {
                 "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
-    "endPhrases": ["end chat", "close chat", "stop chat"],   # say one to close Claude's chat
+    "endPhrases": ["end chat"],   # say this to close Claude's chat (always just "end chat", whatever the settings file says)
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "wakeGreeting": False,         # Jarvis says a different greeting with your name each time
@@ -1627,7 +1627,7 @@ def main():
                     seen_open = CLAUDE.opened_at
                     last_sound = now_t
                     try:
-                        end_rec = vosk.KaldiRecognizer(stt_model, 16000, json.dumps(list(S["endPhrases"]) + ["[unk]"]))
+                        end_rec = vosk.KaldiRecognizer(stt_model, 16000, json.dumps(["end chat", "[unk]"]))
                     except Exception as e:
                         end_rec = None
                         log(f"Close-phrase listener problem: {e!r}")
@@ -1638,7 +1638,7 @@ def main():
                         # the close phrase, so "stop chat" in the middle of a sentence doesn't end the conversation.
                         if end_rec.AcceptWaveform(data):
                             heard_txt = json.loads(end_rec.Result()).get("text", "")
-                            said_end = " ".join(heard_txt.replace("[unk]", " ").split()) in S["endPhrases"]
+                            said_end = " ".join(heard_txt.replace("[unk]", " ").split()) == "end chat"
                     except Exception:
                         pass
                 if said_end:
