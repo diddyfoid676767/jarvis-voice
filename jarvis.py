@@ -527,7 +527,7 @@ class ClaudeVoice:
             chrome, f"--user-data-dir={profile}", f"--remote-debugging-port={self.PORT}",
             "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
             "--no-first-run", "--no-default-browser-check", "--disable-background-mode",
-            "--start-minimized", "--app=" + S["claudeUrl"]])
+            "--start-minimized", "--test-type", "--app=" + S["claudeUrl"]])
 
     def prewarm(self):
         """Start Claude's window hidden in the background so 'Hey Jarvis' is quick."""
@@ -632,7 +632,8 @@ class ClaudeVoice:
                                 # Try the new thread's voice button first. If it isn't there after a few
                                 # seconds, fall back to the page's normal voice button (how it worked before).
                                 last = in_thread and attempt < 8
-                                if self._click_voice_button(page, log_labels=(attempt in (0, 8)), prefer_last=last):
+                                if self._click_voice_button(page, log_labels=(attempt in (0, 8)), prefer_last=last,
+                                                            positional=(attempt >= 6)):
                                     clicked = True
                                     break
                                 time.sleep(1)
@@ -785,8 +786,33 @@ class ClaudeVoice:
             log(f"New thread problem: {str(e)[:160]}")
             return False
 
-    def _click_voice_button(self, page, log_labels=False, prefer_last=False):
+    RIGHTMOST_JS = """() => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+      const box = [...document.querySelectorAll('div[contenteditable="true"], textarea')].filter(vis).pop();
+      if (!box) return false;
+      let root = box, btns = [];
+      for (let i = 0; i < 8 && root.parentElement; i++) {
+        root = root.parentElement;
+        btns = [...root.querySelectorAll('button, [role="button"]')].filter(b => vis(b));
+        if (btns.length >= 3) break;
+      }
+      const icons = btns.filter(b => !(b.innerText || '').trim());
+      icons.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+      document.querySelectorAll('[data-jarvis-pick]').forEach(e => e.removeAttribute('data-jarvis-pick'));
+      if (!icons.length) return false;
+      icons[0].setAttribute('data-jarvis-pick', '1');
+      return (icons[0].getAttribute('aria-label') || '(icon only)');
+    }"""
+
+    def _click_voice_button(self, page, log_labels=False, prefer_last=False, positional=False):
         try:
+            if positional:
+                picked = page.evaluate(self.RIGHTMOST_JS)
+                if not picked:
+                    return False
+                page.locator("[data-jarvis-pick]").first.click(timeout=3000)
+                log(f"Clicked the rightmost button in the Reply box ({picked!r}) as the voice button")
+                return True
             r = page.evaluate(self.PICK_JS, [self.PATTERNS, prefer_last])
             if log_labels or not r["found"] and log_labels:
                 log(f"Visible buttons on the Claude page: {r['labels']}")
@@ -887,8 +913,18 @@ class ClaudeVoice:
             box.click()
             box.fill(text)
             page.keyboard.press("Enter")
-            time.sleep(1.5)
             log("Persona message sent")
+            last, since, t0 = "", time.time(), time.time()
+            while time.time() - t0 < 20:      # let Claude finish its short reply first
+                time.sleep(1)
+                try:
+                    cur = page.evaluate(self.READ_JS).get("ai", "")
+                except Exception:
+                    cur = ""
+                if cur != last:
+                    last, since = cur, time.time()
+                elif cur and time.time() - since > 2:
+                    break
         except Exception as e:
             log(f"Persona message failed (carrying on): {e!r}")
 
