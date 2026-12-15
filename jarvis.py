@@ -517,6 +517,7 @@ class ClaudeVoice:
         self.error = None
         self.closed = threading.Event()
         self.warm_error = None
+        self.memory_paused = False
 
     @property
     def active(self):
@@ -670,19 +671,19 @@ class ClaudeVoice:
                                 pass
                         self.result.set()
                     elif cmd == "close":
-                        transcript = ""
+                        transcript, deleted = "", True
                         try:
                             if S["autoMemory"]:
                                 transcript = page.evaluate(self.TRANSCRIPT_JS) or ""
                             if S["autoDeleteChats"]:
-                                self._delete_chat(page, start_url)
+                                deleted = self._delete_chat(page, start_url)
                             page.goto(S["claudeUrl"])   # leaving the page ends voice mode
                         except Exception as e:
                             log(f"Close problem: {str(e)[:120]}")
                         self.state = "closed"
                         self._window(browser, page, "minimized")
                         self.closed.set()
-                        if S["autoMemory"] and transcript:
+                        if S["autoMemory"] and transcript and deleted and not self.memory_paused:
                             self._extract_memory(page, transcript)   # runs hidden, after Claude's window is already put away
                             try:
                                 page.goto(S["claudeUrl"])
@@ -890,8 +891,9 @@ class ClaudeVoice:
                 log(f"Memory: saved {len(added)} new note(s): {added}")
             else:
                 log("Memory: nothing worth saving this time")
-            if S["autoDeleteChats"]:
-                self._delete_chat(page, page.url)
+            if S["autoDeleteChats"] and not self._delete_chat(page, page.url):
+                self.memory_paused = True   # don't let hidden memory chats pile up if they can't be deleted
+                log("Memory chat couldn't be deleted, so automatic memory is paused until Jarvis restarts")
         except Exception as e:
             log(f"Memory step problem (skipped): {str(e)[:160]}")
 
@@ -936,24 +938,57 @@ class ClaudeVoice:
         except Exception as e:
             log(f"Persona message failed (carrying on): {e!r}")
 
+    TITLE_MENU_JS = """() => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+      const title = (document.title || '').replace(/\\s*[-|]\\s*Claude.*$/i, '').trim();
+      document.querySelectorAll('[data-jarvis-pick]').forEach(e => e.removeAttribute('data-jarvis-pick'));
+      if (!title) return false;
+      const els = [...document.querySelectorAll('h1, h2, div, span, button')].filter(e =>
+        vis(e) && e.children.length < 3 && (e.innerText || '').trim() === title && e.getBoundingClientRect().top < 140);
+      if (!els.length) return false;
+      const t = els[0].getBoundingClientRect();
+      const cy = t.top + t.height / 2;
+      const cands = [...document.querySelectorAll('button, [role="button"]')].filter(b => {
+        const r = b.getBoundingClientRect();
+        return vis(b) && r.left >= t.right - 6 && r.left - t.right < 120 && Math.abs(r.top + r.height / 2 - cy) < 22;
+      }).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+      if (!cands.length) return false;
+      cands[0].setAttribute('data-jarvis-pick', '1');
+      return true;
+    }"""
+
     def _delete_chat(self, page, start_url):
-        """Best effort. Only ever deletes the chat this session opened (a /chat/<id> page)."""
+        """Best effort. Only ever deletes the chat this session opened (a /chat/<id> page). Returns True if deleted."""
         try:
             if "/chat/" not in page.url:
                 log("Not deleting: no new chat was created")
-                return
+                return False
             before = page.url
+            opened = False
             for sel in ('button[data-testid="chat-menu-trigger"]', 'button[aria-label*="chat options" i]',
-                        'button[aria-label*="more options" i]'):
+                        'button[aria-label*="more options" i]', 'button[aria-label*="conversation options" i]'):
                 loc = page.locator(sel).first
                 if loc.count():
-                    loc.click(); break
+                    loc.click(timeout=3000); opened = True; break
+            if not opened and page.evaluate(self.TITLE_MENU_JS):
+                page.locator("[data-jarvis-pick]").first.click(timeout=3000); opened = True
+            if not opened:
+                log("Couldn't find the chat menu to delete the chat")
+                return False
+            time.sleep(0.6)
             page.get_by_text("Delete", exact=True).first.click(timeout=4000)
-            page.get_by_role("button", name=re.compile("delete", re.I)).last.click(timeout=4000)
+            time.sleep(0.6)
+            page.get_by_role("button", name=re.compile("^\\s*delete", re.I)).last.click(timeout=4000)
             time.sleep(1.5)
+            if page.url == before or "/chat/" in page.url and page.url == before:
+                log(f"Delete clicked but the chat is still open ({before}); it may remain in history")
+                return False
             log(f"Deleted chat {before}")
+            return True
         except Exception as e:
-            log(f"Couldn't delete the chat (it stays in your history): {e!r}")
+            log(f"Couldn't delete the chat (it stays in your history): {str(e)[:160]}")
+            return False
+
 
 CLAUDE = ClaudeVoice()
 

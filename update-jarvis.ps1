@@ -6,7 +6,7 @@ $Repo   = "diddyfoid676767/jarvis-voice"
 $Branch = "main"
 $Dest   = "C:\Dashboard\jarvis"
 $Base   = "https://raw.githubusercontent.com/$Repo/$Branch/"
-$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1", "UPDATE-JARVIS-NOW.cmd"
+$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1", "UPDATE-JARVIS-NOW.cmd", "COPY-JARVIS-LOG.cmd"
 $Log    = Join-Path $Dest "update.log"
 function Log($m) { "$(Get-Date -Format s)  $m" | Add-Content -Path $Log }
 function Tell($m) { if ($Interactive) { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($m, "Jarvis update", "OK", "Information") } }
@@ -20,6 +20,12 @@ function Ensure-NotesShortcut {
     if (-not (Test-Path $lnkPath)) {
       $l = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
       $l.TargetPath = "notepad.exe"; $l.Arguments = "`"$mem`""; $l.Save()
+    }
+    $cp = Join-Path $Dest "COPY-JARVIS-LOG.cmd"
+    $lp = Join-Path ([Environment]::GetFolderPath("Desktop")) "Copy Jarvis log.lnk"
+    if ((Test-Path $cp) -and -not (Test-Path $lp)) {
+      $l2 = (New-Object -ComObject WScript.Shell).CreateShortcut($lp)
+      $l2.TargetPath = $cp; $l2.WindowStyle = 7; $l2.Save()
     }
   } catch {}
 }
@@ -62,6 +68,7 @@ try {
   Set-Content -Path $localFile -Value $remote
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
   Start-Process (Join-Path $Dest "start-jarvis.cmd") -WindowStyle Hidden
+  Ensure-NotesShortcut
   Log "Updated to $remote"
   Tell "Jarvis updated and restarted."
 } catch {
