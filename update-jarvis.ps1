@@ -12,14 +12,25 @@ function Log($m) { "$(Get-Date -Format s)  $m" | Add-Content -Path $Log }
 function Tell($m) { if ($Interactive) { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($m, "Jarvis update", "OK", "Information") } }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 try {
-  $remote = (Invoke-WebRequest -UseBasicParsing "$Base`VERSION?t=$([guid]::NewGuid())" -TimeoutSec 20).Content.Trim()
+  # Ask GitHub for the newest commit (more reliable than a cached file), with caching switched off.
+  $hdr = @{ "Cache-Control" = "no-cache"; "Pragma" = "no-cache"; "User-Agent" = "JarvisUpdater" }
+  $remote = $null
+  try {
+    $api = Invoke-RestMethod -Headers $hdr -Uri ("https://api.github.com/repos/$Repo/commits/$Branch" + "?t=" + [guid]::NewGuid()) -TimeoutSec 20
+    $remote = ([string]$api.sha).Substring(0, 12)
+    $Base = "https://raw.githubusercontent.com/$Repo/$([string]$api.sha)/"   # files at this exact commit: never stale
+  } catch {
+    Log "GitHub API check failed ($($_.Exception.Message)); using the VERSION file instead"
+    $v = (Invoke-WebRequest -UseBasicParsing -Headers $hdr -Uri ($Base + "VERSION?t=" + [guid]::NewGuid()) -TimeoutSec 20).Content
+    $remote = ([string]$v).Trim()
+  }
   $localFile = Join-Path $Dest "VERSION"
   $local = if (Test-Path $localFile) { (Get-Content $localFile -Raw).Trim() } else { "" }
-  if ($remote -eq $local) { Tell "Jarvis is already up to date."; exit 0 }
+  if ($remote -eq $local) { Log "Already up to date ($local)"; Tell "Jarvis is already up to date ($local)."; exit 0 }
   Log "Updating $local -> $remote"
   $tmp = Join-Path $env:TEMP ("jarvis-update-" + [guid]::NewGuid())
   New-Item -ItemType Directory -Path $tmp | Out-Null
-  foreach ($f in $Files) { Invoke-WebRequest -UseBasicParsing "$Base$f`?t=$([guid]::NewGuid())" -OutFile (Join-Path $tmp $f) -TimeoutSec 60 }
+  foreach ($f in $Files) { Invoke-WebRequest -UseBasicParsing -Headers $hdr -Uri ($Base + $f + "?t=" + [guid]::NewGuid()) -OutFile (Join-Path $tmp $f) -TimeoutSec 60 }
   $vpy = Join-Path $Dest "venv\Scripts\python.exe"
   & cmd /c "`"$vpy`" -m py_compile `"$tmp\jarvis.py`" >nul 2>&1"
   if ($LASTEXITCODE -ne 0) { Log "New jarvis.py didn't pass the check; keeping the old version."; Tell "The new version didn't pass its safety check, so I kept your current one."; exit 1 }
