@@ -87,8 +87,18 @@
   #c-heard { font-size:2.8vh; color:#8fd0ff; max-width:78vw; min-height:3.4vh; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #c-heard:not(:empty) { background:rgba(110,190,255,.12); border:1px solid rgba(110,190,255,.35); border-radius:3vh; padding:.7vh 2vw; }
   #c-heard b { font-weight:600; letter-spacing:.2em; font-size:.8em; margin-right:.9vw; opacity:.85; }
-  #c-text { color:#fff3e0; }
-  #c-text { font-size:5.4vh; line-height:1.32; font-weight:300; max-width:78vw; overflow:hidden; white-space:pre-line; text-wrap:balance; }
+  #c-text { color:#fff3dc; width:fit-content; max-width:78vw; border-radius:3.4vh; padding:2.6vh 3vw;
+            background:linear-gradient(160deg,rgba(255,206,100,.34),rgba(255,170,50,.16)); border:1px solid rgba(255,208,110,.7);
+            box-shadow:0 0 4vh rgba(255,176,60,.14), inset 0 .15vh 0 rgba(255,236,190,.45); white-space:normal; text-wrap:pretty; }
+  #c-text:empty { display:none; }
+  #c-text.left { text-align:left; }
+  #c-text p { margin:0; } #c-text p + p, #c-text p + ul, #c-text ul + p { margin-top:1.3vh; }
+  #c-text ul { margin:0; padding:0; list-style:none; text-align:left; }
+  #c-text li { position:relative; padding-left:1.6em; } #c-text li + li { margin-top:.6vh; }
+  #c-text li::before { content:""; position:absolute; left:.35em; top:.62em; width:.42em; height:.42em; border-radius:50%; background:#ffc65a; box-shadow:0 0 1vh #ffc65a99; }
+  #c-text li .n { position:absolute; left:0; color:#ffc65a; } #c-text li.num::before { display:none; }
+
+  #c-text { font-size:5.4vh; line-height:1.32; font-weight:300; overflow:hidden; }
   #chat.speaking #c-status { color:var(--accent); } #chat.listening #c-status, #chat.thinking #c-status { color:var(--blue); }
   #timers { position:fixed; left:2.5vw; bottom:1.5vh; display:flex; gap:1vw; z-index:4; }
   .timer { background:var(--tile); border:.3vh solid var(--accent); border-radius:3vh; padding:.8vh 1.6vw; font-size:2.8vh; font-variant-numeric:tabular-nums; }
@@ -596,12 +606,28 @@ function fitChatText() {
   t.style.fontSize = fs + "vh";
   while (t.scrollHeight > room && fs > 2.4) { fs -= 0.2; t.style.fontSize = fs + "vh"; }
 }
-const m_room = () => 0.40;
-// Claude's words appear instantly (no fade), only touching the page when the text really changed
+const m_room = () => 0.42;
+// Claude's words appear instantly (no fade), formatted into paragraphs and bullets. Only redrawn when the text changes.
 let shownText = null;
 function setChatText(text) {
   if (text === shownText) return;
-  shownText = text; $("c-text").textContent = text; fitChatText();
+  shownText = text;
+  const box = $("c-text");
+  const clean = String(text).replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, "");
+  let html = "", list = "", n = 0;
+  const flush = () => { if (list) { html += "<ul>" + list + "</ul>"; list = ""; } };
+  for (const raw of clean.split(/\n/)) {
+    const ln = raw.trim();
+    if (!ln) { flush(); continue; }
+    const b = ln.match(/^(?:[-*•–]\s+)(.*)$/), nm = ln.match(/^(\d{1,2})[.)]\s+(.*)$/);
+    if (b) list += "<li>" + esc(b[1]) + "</li>";
+    else if (nm) list += '<li class="num"><span class="n">' + nm[1] + ".</span>" + esc(nm[2]) + "</li>";
+    else { flush(); html += "<p>" + esc(ln) + "</p>"; }
+  }
+  flush();
+  box.innerHTML = html;
+  box.classList.toggle("left", clean.length > 130 || /<ul>/.test(html) || (html.match(/<p>/g) || []).length > 1);
+  fitChatText();
 }
 let jId = -1, jTimers = [], hideAt = 0, demoDone = false;
 // ---- picture gallery: slideshow of the images Jarvis found
