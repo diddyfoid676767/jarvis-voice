@@ -563,13 +563,19 @@ class ClaudeVoice:
                                 page.goto(S["claudeUrl"])
                                 page.wait_for_load_state("domcontentloaded")
                             self._send_persona(page)
+                            try:
+                                page.wait_for_function(
+                                    "() => [...document.querySelectorAll('button, [role=tab], div, span')].some(e => (e.innerText || '').trim().replace(/\\s*\\d+$/, '') === 'Context')",
+                                    timeout=20000)
+                            except Exception:
+                                log("Project page didn't finish loading (no Threads/Context tabs seen); continuing anyway")
                             in_thread = bool(S["newThreadEachTime"]) and self._new_thread(page)
                             clicked = False
                             for attempt in range(18):
                                 # Try the new thread's voice button first. If it isn't there after a few
                                 # seconds, fall back to the page's normal voice button (how it worked before).
                                 last = in_thread and attempt < 8
-                                if self._click_voice_button(page, log_labels=(attempt in (3, 15)), prefer_last=last):
+                                if self._click_voice_button(page, log_labels=(attempt in (0, 8)), prefer_last=last):
                                     clicked = True
                                     break
                                 time.sleep(1)
@@ -673,7 +679,7 @@ class ClaudeVoice:
         if (chosen) break;
       }
       if (chosen) chosen.setAttribute('data-jarvis-pick', '1');
-      return { found: !!chosen, labels: btns.map(label).filter(Boolean).slice(0, 60) };
+      return { found: !!chosen, picked: chosen ? label(chosen).slice(0, 80) : '', labels: btns.map(label).filter(Boolean).slice(0, 60) };
     }"""
     PATTERNS = [["voice mode", None], ["use voice|start voice|voice conversation|voice chat", "dictat"],
                 ["voice", "dictat|microphone|mic\\b"], ["waveform|sound wave|audio|speak|talk", "dictat|microphone"]]
@@ -706,7 +712,7 @@ class ClaudeVoice:
                     log(f"New-thread button not found; talking in the main chat. Visible buttons: {r['labels']}")
                     return False
             page.locator("[data-jarvis-pick]").first.click(timeout=5000)
-            log("Started a new thread")
+            log(f"Started a new thread (clicked {r.get('picked', '(position)')!r})")
             time.sleep(2.0)
             return True
         except Exception as e:
@@ -721,7 +727,7 @@ class ClaudeVoice:
             if r["found"]:
                 loc = page.locator("[data-jarvis-pick]").first
                 loc.click(timeout=3000)
-                log("Claude voice mode button clicked")
+                log(f"Claude voice mode button clicked: {r.get('picked', '')!r}")
                 return True
         except Exception as e:
             log(f"Voice button click problem: {str(e)[:160]}")
@@ -982,9 +988,12 @@ def main():
 
             log(f"Wake word heard (score {score:.2f})")
             if CLAUDE.active:
+                if time.time() - CLAUDE.opened_at < 12 or score < 0.8:
+                    wake.reset()      # too soon after opening, or not sure: ignore (probably Claude's own voice)
+                    continue
                 CLAUDE.stop()
                 DISPLAY.show("idle")
-                chime("wake")
+                chime("done")
                 audio.queue.clear(); wake.reset()
                 continue
             DISPLAY.show("listening")
