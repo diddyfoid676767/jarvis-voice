@@ -50,7 +50,7 @@ DEFAULTS = {
                 "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
-    "endPhrases": ["end chat"],   # say this to close Claude's chat (always just "end chat", whatever the settings file says)
+    "endPhrases": ["goodbye for now"],   # say this to close Claude's chat (fixed in the code, whatever the settings file says)
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "wakeGreeting": False,         # Jarvis says a different greeting with your name each time
@@ -613,6 +613,12 @@ def clean_reply(text):
         if t in out[-3:]:      # the page repeats the reply for screen readers
             continue
         out.append(t)
+    # Claude's page often shows the web-search it ran as a short first line (e.g. "taco recipe"): drop a short, unpunctuated
+    # opening line when real text follows it.
+    if len(out) > 1 and len(out[0].split()) <= 6 and not re.search(r"[.!?:,;]", out[0]) and any(len(x.split()) > 4 for x in out[1:]):
+        out = out[1:]
+        while out and out[0] == "":
+            out = out[1:]
     return "\n".join(out).strip()
 
 
@@ -1618,7 +1624,7 @@ def main():
                     seen_open = CLAUDE.opened_at
                     last_sound = now_t
                     try:
-                        end_rec = vosk.KaldiRecognizer(stt_model, 16000, json.dumps(["end chat", "[unk]"]))
+                        end_rec = vosk.KaldiRecognizer(stt_model, 16000, json.dumps(["goodbye for now", "[unk]"]))
                     except Exception as e:
                         end_rec = None
                         log(f"Close-phrase listener problem: {e!r}")
@@ -1629,7 +1635,7 @@ def main():
                         # the close phrase, so "stop chat" in the middle of a sentence doesn't end the conversation.
                         if end_rec.AcceptWaveform(data):
                             heard_txt = json.loads(end_rec.Result()).get("text", "")
-                            said_end = " ".join(heard_txt.replace("[unk]", " ").split()) == "end chat"
+                            said_end = " ".join(heard_txt.replace("[unk]", " ").split()) == "goodbye for now"
                     except Exception:
                         pass
                 if said_end:
