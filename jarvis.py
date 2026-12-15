@@ -646,6 +646,7 @@ class ClaudeVoice:
                 page.wait_for_load_state("domcontentloaded")
                 self._window(browser, page, "minimized")
                 log(f"Claude window is ready in the background ({page.url})")
+                self._sweep_leftovers(page)
                 self._prepare(page)
                 shown = ("", "")
                 start_url = page.url
@@ -987,6 +988,11 @@ class ClaudeVoice:
             box.fill(text)
             page.keyboard.press("Enter")
             log("Persona message sent")
+            for _ in range(10):      # the chat gets its web address a moment after sending
+                if "/chat/" in page.url:
+                    break
+                time.sleep(0.3)
+            self._track(page.url)
             last, since, t0 = "", time.time(), time.time()
             while time.time() - t0 < 6:       # give Claude a moment to start its short reply
                 time.sleep(0.5)
@@ -1022,6 +1028,64 @@ class ClaudeVoice:
       return true;
     }"""
 
+    def _pending_file(self):
+        return os.path.join(HERE, "pending-chats.txt")
+
+    def _track(self, url):
+        """Remember chats Jarvis made, so any left behind (restart, update, crash) get deleted next start-up."""
+        try:
+            if "/chat/" not in url:
+                return
+            cid = url.split("/chat/")[1].split("?")[0].split("/")[0]
+            ids = set(self._read_pending())
+            ids.add(cid)
+            open(self._pending_file(), "w").write("\n".join(sorted(ids)))
+        except Exception:
+            pass
+
+    def _untrack(self, cid):
+        try:
+            ids = [i for i in self._read_pending() if i != cid]
+            open(self._pending_file(), "w").write("\n".join(ids))
+        except Exception:
+            pass
+
+    def _read_pending(self):
+        try:
+            return [ln.strip() for ln in open(self._pending_file()).read().splitlines() if ln.strip()]
+        except Exception:
+            return []
+
+    DELETE_JS = """async (cid) => {
+      try {
+        const o = await fetch('/api/organizations', {credentials: 'include'});
+        if (!o.ok) return 'orgs ' + o.status;
+        const orgs = await o.json();
+        let last = 'no orgs';
+        for (const org of orgs) {
+          const r = await fetch('/api/organizations/' + org.uuid + '/chat_conversations/' + cid, {method: 'DELETE', credentials: 'include'});
+          if (r.ok || r.status === 204) return 'ok';
+          last = 'delete ' + r.status;
+        }
+        return last;
+      } catch (e) { return 'error ' + e; }
+    }"""
+
+    def _sweep_leftovers(self, page):
+        """Delete chats a previous run left behind (unused prepared chats, interrupted chats)."""
+        if not S["deleteChats"]:
+            return
+        for cid in self._read_pending():
+            try:
+                res = page.evaluate(self.DELETE_JS, cid)
+            except Exception as e:
+                res = f"error {e}"
+            if res == "ok" or "404" in res:
+                self._untrack(cid)
+                log(f"Cleaned up a leftover chat ({cid[:8]})")
+            else:
+                log(f"Couldn't clean up leftover chat {cid[:8]}: {res}")
+
     def _delete_chat(self, page, start_url):
         """Best effort. Only ever deletes the chat this session opened (a /chat/<id> page). Returns True if deleted."""
         try:
@@ -1047,6 +1111,7 @@ class ClaudeVoice:
                 }""", before.split("/chat/")[1].split("?")[0].split("/")[0])
                 if res == "ok":
                     log(f"Deleted chat {before} (direct)")
+                    self._untrack(before.split("/chat/")[1].split("?")[0].split("/")[0])
                     return True
                 log(f"Direct delete didn't work ({res}); trying the menu")
             except Exception as e:
