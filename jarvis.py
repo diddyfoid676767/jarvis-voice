@@ -656,6 +656,21 @@ def hand_to_claude(heard):
     return ("", "Claude is listening", "Just talk.\nSay \"Hey Jarvis\" to finish.", "🎙️")
 
 
+def update_watcher():
+    """Checks GitHub for a new Jarvis every 5 minutes (never while a Claude chat is open)."""
+    import subprocess
+    script = os.path.join(HERE, "update-jarvis.ps1")
+    while True:
+        time.sleep(300)
+        if CLAUDE.active or not os.path.exists(script) or os.path.exists(os.path.join(HERE, ".no-update")):
+            continue
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+                            "-File", script], timeout=300, creationflags=0x08000000)
+        except Exception as e:
+            log(f"Update check problem: {e!r}")
+
+
 def is_active(now=None):
     n = (now or dt.datetime.now()).strftime("%H:%M")
     a, b = S["activeFrom"], S["activeUntil"]
@@ -768,6 +783,7 @@ def main():
 
     threading.Thread(target=timer_watcher, daemon=True).start()
     threading.Thread(target=schedule_watcher, daemon=True).start()
+    threading.Thread(target=update_watcher, daemon=True).start()
     DISPLAY.show("idle")
 
     with sd.RawInputStream(samplerate=16000, blocksize=CHUNK, channels=1, dtype="int16",
