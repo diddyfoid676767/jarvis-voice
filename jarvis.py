@@ -50,7 +50,7 @@ DEFAULTS = {
                 "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
-    "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
+    "endPhrases": ["end chat", "close chat", "stop chat"],   # say one to close Claude's chat
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "wakeGreeting": False,         # Jarvis says a different greeting with your name each time
@@ -1631,7 +1631,7 @@ def main():
                     except Exception:
                         pass
                 if said_end:
-                    log("Close phrase heard. Letting Claude finish saying goodbye, then closing.")
+                    log(f"Close phrase heard ({heard_txt!r}). Letting Claude finish saying goodbye, then closing.")
                     CLAUDE.finish_speaking(time.time())
                     log("Closing Claude.")
                     CLAUDE.closing = True
