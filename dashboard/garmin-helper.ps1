@@ -25,7 +25,22 @@ $script:jarvis = '{"id":0,"state":"idle","timers":[]}'   # latest message from J
 
 function Log($msg) { "$(Get-Date -Format s)  $msg" | Add-Content -Path $LogFile }
 
+# Garmin rejects .NET's older secure-connection method ("Could not create SSL/TLS secure channel"),
+# so Garmin calls go through Windows' own curl.exe. The key is passed on stdin, never on a command line.
+function CurlCall([string]$Method, [string]$Url, [string]$Auth) {
+  $cfg = "header = `"Authorization: $Auth`"`nheader = `"Accept: */*`"`n"
+  if ($Method -eq "POST") { $cfg += "header = `"Content-Length: 0`"`n" }
+  $out = $cfg | & curl.exe -sS -K - -X $Method --max-time 30 -w "`n%{http_code}" $Url 2>&1
+  $lines = @($out | ForEach-Object { "$_" })
+  $code = 0; if ($lines.Count -and $lines[-1] -match '^\d{3}$') { $code = [int]$lines[-1]; $lines = $lines[0..($lines.Count - 2)] }
+  $body = ($lines -join "`n")
+  if ($code -eq 0) { throw "HTTP 0 $($body.Substring(0, [math]::Min(200, $body.Length)))" }
+  if ($code -ge 400) { throw "HTTP $code $($body.Substring(0, [math]::Min(200, $body.Length)))" }
+  return $body
+}
+
 function Explain($err) {
+  if ($err.Exception.Message -match '^HTTP \d') { return $err.Exception.Message }
   $code = ""; $body = ""
   try { if ($err.Exception.Response) { $code = "HTTP " + [int]$err.Exception.Response.StatusCode } } catch {}
   try { if ($err.ErrorDetails.Message) { $body = $err.ErrorDetails.Message } } catch {}
@@ -38,7 +53,7 @@ function Explain($err) {
 function Retry([scriptblock]$Do) {
   for ($i = 1; $i -le 3; $i++) {
     try { return & $Do } catch {
-      $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+      $code = 0; if ($_.Exception.Message -match '^HTTP (\d{3})') { $code = [int]$Matches[1] }
       if ($i -eq 3 -or ($code -ne 0 -and $code -lt 500 -and $code -ne 429)) { throw }
       Log "Garmin temporary problem (try $i): $(Explain $_)"; Start-Sleep -Seconds (2 * $i)
     }
@@ -52,11 +67,8 @@ function Get-Token([switch]$Force) {
   $key = $key -replace '^(?i)apikey\s+', '' -replace '\s', ''
   if (-not $key) { throw "Key file is empty" }
   try {
-    $r = Retry { Invoke-WebRequest -UseBasicParsing -Method Post -TimeoutSec 30 -Uri "$Base/personalapitoken-service/personal-api/personal-api-key/token" `
-         -Headers @{ Authorization = "ApiKey $key"; Accept = "*/*" } }
+    $c = Retry { CurlCall "POST" "$Base/personalapitoken-service/personal-api/personal-api-key/token" "ApiKey $key" }
   } catch { throw "Garmin did not accept the key. $(Explain $_)" }
-  $c = $r.Content
-  if ($c -is [byte[]]) { $c = [Text.Encoding]::UTF8.GetString($c) }
   $script:token = ([string]$c).Trim('"', ' ', "`r", "`n")
   if ($script:token -notlike "eyJ*") { throw "Garmin's answer didn't look like a token (it started with '$($script:token.Substring(0, [math]::Min(12, $script:token.Length)))')" }
   $script:tokenAt = Get-Date
@@ -67,10 +79,10 @@ function Get-Token([switch]$Force) {
 function Garmin($path) {
   try {
     $tk = Get-Token
-    return Retry { Invoke-RestMethod -TimeoutSec 30 -Uri "$Base$path" -Headers @{ Authorization = "Bearer $tk" } }
+    return (Retry { CurlCall "GET" "$Base$path" "Bearer $tk" }) | ConvertFrom-Json
   } catch {
-    if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
-      return Invoke-RestMethod -Uri "$Base$path" -Headers @{ Authorization = "Bearer $(Get-Token -Force)" }
+    if ($_.Exception.Message -match '^HTTP 401') {
+      return (CurlCall "GET" "$Base$path" "Bearer $(Get-Token -Force)") | ConvertFrom-Json
     }
     throw
   }
