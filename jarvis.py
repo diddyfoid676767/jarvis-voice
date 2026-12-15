@@ -51,7 +51,7 @@ DEFAULTS = {
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
     "claudeIdleSeconds": 15,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
-    "chimeVolume": 0.25,          # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
+    "chimeVolume": 0.6,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
     "claudeVoice": True,          # hand bigger questions to Claude's voice mode (no API key needed)
     "claudeUrl": "https://claude.ai/new",   # a brand-new chat every time (voice mode needs the normal Claude chat page)
@@ -263,6 +263,14 @@ def _make_chime(notes, volume):
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
         w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, x / peak * volume)) * 32767)) for x in mix))
     return buf.getvalue()
+
+
+def chime_prepare(kind):
+    vol = float(S["chimeVolume"])
+    if vol > 0 and kind not in _CHIMES:
+        notes = ([(659.3, 0.0, 0.45), (987.8, 0.13, 0.6)] if kind == "wake"
+                 else [(987.8, 0.0, 0.4), (659.3, 0.12, 0.6)])
+        _CHIMES[kind] = _make_chime(notes, vol)
 
 
 def chime(kind="wake"):
@@ -628,15 +636,15 @@ class ClaudeVoice:
                                 log("Project page didn't finish loading (no Threads/Context tabs seen); continuing anyway")
                             in_thread = bool(S["newThreadEachTime"]) and self._new_thread(page)
                             clicked = False
-                            for attempt in range(18):
+                            for attempt in range(36):
                                 # Try the new thread's voice button first. If it isn't there after a few
                                 # seconds, fall back to the page's normal voice button (how it worked before).
-                                last = in_thread and attempt < 8
-                                if self._click_voice_button(page, log_labels=(attempt in (0, 8)), prefer_last=last,
-                                                            positional=(attempt >= 6)):
+                                last = in_thread and attempt < 16
+                                if self._click_voice_button(page, log_labels=(attempt in (0, 16)), prefer_last=last,
+                                                            positional=(attempt >= 10)):
                                     clicked = True
                                     break
-                                time.sleep(1)
+                                time.sleep(0.5)
                             if not clicked and in_thread:
                                 log("Voice button missing after starting a new thread; reloading the page and using the main chat")
                                 page.goto(S["claudeUrl"])
@@ -915,15 +923,15 @@ class ClaudeVoice:
             page.keyboard.press("Enter")
             log("Persona message sent")
             last, since, t0 = "", time.time(), time.time()
-            while time.time() - t0 < 20:      # let Claude finish its short reply first
-                time.sleep(1)
+            while time.time() - t0 < 6:       # give Claude a moment to start its short reply
+                time.sleep(0.5)
                 try:
                     cur = page.evaluate(self.READ_JS).get("ai", "")
                 except Exception:
                     cur = ""
                 if cur != last:
                     last, since = cur, time.time()
-                elif cur and time.time() - since > 2:
+                elif cur and time.time() - since > 1.2:
                     break
         except Exception as e:
             log(f"Persona message failed (carrying on): {e!r}")
@@ -1092,6 +1100,11 @@ def main():
         if not VOICE.speaking.is_set():
             audio.put(bytes(indata))
 
+    for _k in ("wake", "done"):
+        try:
+            chime_prepare(_k)
+        except Exception:
+            pass
     threading.Thread(target=timer_watcher, daemon=True).start()
     threading.Thread(target=schedule_watcher, daemon=True).start()
     threading.Thread(target=update_watcher, daemon=True).start()
@@ -1164,8 +1177,8 @@ def main():
                 chime("done")
                 audio.queue.clear(); wake.reset()
                 continue
-            DISPLAY.show("listening")
             chime("wake")
+            DISPLAY.show("listening")
             while not audio.empty():  # throw away the "hey jarvis" part
                 audio.get_nowait()
 
