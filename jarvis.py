@@ -154,6 +154,44 @@ def get_json(url, timeout=8):
         return json.loads(r.read().decode("utf-8"))
 
 
+def secure_read(req, timeout=10):
+    """Reads a web request even when Python doesn't trust the site's certificate (seen on some laptops):
+    tries Python's normal store, then the certifi bundle, then Windows itself (PowerShell), which fetches missing certificates."""
+    import ssl
+    last = None
+    ctxs = [None]
+    try:
+        import certifi
+        ctxs.append(ssl.create_default_context(cafile=certifi.where()))
+    except Exception:
+        pass
+    for ctx in ctxs:
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                return r.read()
+        except Exception as e:
+            last = e
+            if "CERTIFICATE" not in str(e).upper() and "SSL" not in str(e).upper():
+                raise
+    # last resort: Windows' own web client
+    import subprocess, base64
+    spec = {"url": req.full_url, "method": req.get_method(), "headers": {k: v for k, v in req.header_items()},
+            "body": (req.data or b"").decode("utf-8")}
+    env = dict(os.environ, JARVIS_REQ=base64.b64encode(json.dumps(spec).encode()).decode())
+    ps = ("[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+          "$s = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:JARVIS_REQ)) | ConvertFrom-Json; "
+          "$h = @{}; $s.headers.PSObject.Properties | ForEach-Object { if ($_.Name -ne 'Content-type' -and $_.Name -ne 'Content-Type') { $h[$_.Name] = $_.Value } }; "
+          "$ct = $s.headers.'Content-type'; if (-not $ct) { $ct = $s.headers.'Content-Type' }; "
+          "$a = @{ UseBasicParsing = $true; Uri = $s.url; Method = $s.method; Headers = $h; TimeoutSec = 20 }; "
+          "if ($s.body) { $a.Body = $s.body; if ($ct) { $a.ContentType = $ct } }; "
+          "[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Invoke-WebRequest @a).Content")
+    p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True,
+                       timeout=40, env=env, creationflags=0x08000000)
+    if p.returncode != 0 or not p.stdout.strip():
+        raise RuntimeError(f"web request failed: {last}")
+    return p.stdout
+
+
 # ------------------------------------------------------------------ TV display
 class Display:
     """Sends Jarvis's state to the dashboard helper. Never blocks Jarvis."""
@@ -1625,8 +1663,7 @@ def _spotify_token():
     cred = base64.b64encode(f"{k['clientId']}:{k['clientSecret']}".encode()).decode()
     req = urllib.request.Request("https://accounts.spotify.com/api/token", data=b"grant_type=client_credentials",
                                  headers={"Authorization": "Basic " + cred, "Content-Type": "application/x-www-form-urlencoded"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        d = json.loads(r.read().decode())
+    d = json.loads(secure_read(req).decode("utf-8-sig"))
     _SPOTIFY_TOKEN[0], _SPOTIFY_TOKEN[1] = d["access_token"], time.time() + int(d.get("expires_in", 3600))
     return _SPOTIFY_TOKEN[0]
 
@@ -1641,8 +1678,7 @@ def _spotify_find(query):
     types = "playlist" if want_pl else "track,artist"
     req = urllib.request.Request("https://api.spotify.com/v1/search?" + urllib.parse.urlencode(
         {"q": q.replace(" by ", " "), "type": types, "limit": 3, "market": "AU"}), headers={"Authorization": "Bearer " + tok})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        d = json.loads(r.read().decode())
+    d = json.loads(secure_read(req).decode("utf-8-sig"))
     for p in (d.get("playlists", {}).get("items") or []):
         if p:
             return p["uri"]
@@ -1673,7 +1709,7 @@ def play_spotify(query):
             log(f"Playing {uri} on Spotify")
             return True
         os.startfile("spotify:search:" + urllib.parse.quote(query))
-        log(f"Opened Spotify search for '{query}' (no keys saved, so pressing play)")
+        log(f"Opened Spotify search for '{query}' (no song found in the Spotify catalogue, so pressing play)")
         threading.Timer(5.0, press_media, args=("playpause",)).start()
         return True
     except Exception as e:

@@ -7,3 +7,4 @@ pywin32
 playwright
 pycaw
 psutil
+certifi
