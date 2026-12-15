@@ -52,9 +52,9 @@ DEFAULTS = {
     "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
-    "wakeGreeting": True,         # Jarvis says a different greeting with your name each time
-    "wakeChime": False,           # off: Claude greets you by name instead of a tone
-    "chimeVolume": 0.6,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
+    "wakeGreeting": False,         # Jarvis says a different greeting with your name each time
+    "wakeChime": True,            # the sound when it hears "Hey Jarvis"
+    "chimeVolume": 0.85,           # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
     "alwaysClaude": True,         # every "Hey Jarvis" opens Claude's voice mode (consistent voice)
     "claudeVoice": True,          # hand bigger questions to Claude's voice mode (no API key needed)
     "claudeUrl": "https://claude.ai/new",   # a brand-new chat every time (voice mode needs the normal Claude chat page)
@@ -292,11 +292,17 @@ def _make_chime(notes, volume):
     return buf.getvalue()
 
 
+def _chime_notes(kind):
+    """Bright, clear notes (laptop speakers are weak at low pitch): wake rises in three steps, done falls."""
+    if kind == "wake":
+        return [(784.0, 0.0, 0.40), (1046.5, 0.14, 0.45), (1568.0, 0.28, 0.75)]
+    return [(1318.5, 0.0, 0.40), (1046.5, 0.14, 0.45), (784.0, 0.28, 0.70)]
+
+
 def chime_prepare(kind):
     vol = float(S["chimeVolume"])
     if vol > 0 and kind not in _CHIMES:
-        notes = ([(659.3, 0.0, 0.45), (987.8, 0.13, 0.6)] if kind == "wake"
-                 else [(987.8, 0.0, 0.4), (659.3, 0.12, 0.6)])
+        notes = _chime_notes(kind)
         _CHIMES[kind] = _make_chime(notes, vol)
 
 
@@ -312,8 +318,7 @@ def chime(kind="wake"):
         if vol <= 0:
             return
         if kind not in _CHIMES:
-            notes = ([(659.3, 0.0, 0.45), (987.8, 0.13, 0.6)] if kind == "wake"
-                     else [(987.8, 0.0, 0.4), (659.3, 0.12, 0.6)])
+            notes = _chime_notes(kind)
             _CHIMES[kind] = _make_chime(notes, vol)
         winsound.PlaySound(_CHIMES[kind], winsound.SND_MEMORY | winsound.SND_ASYNC)
     except Exception:
