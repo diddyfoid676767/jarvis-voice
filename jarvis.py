@@ -741,11 +741,24 @@ class ClaudeVoice:
         """Bring Claude forward and start voice mode. Raises if it can't."""
         if self.proc is None or self.proc.poll() is not None or self.worker is None or not self.worker.is_alive():
             self.prewarm()
-        self.result = threading.Event()
-        self.error = None
-        self.cmds.put("open")
-        if not self.result.wait(110):
-            raise RuntimeError("Claude window took too long")
+        for attempt in (1, 2):
+            self.result = threading.Event()
+            self.error = None
+            self.cmds.put("open")
+            if not self.result.wait(110):
+                raise RuntimeError("Claude window took too long")
+            if self.error and "has been closed" in self.error and attempt == 1:
+                log("Restarting Claude's window and trying once more")
+                if self.worker is not None:
+                    self.worker.join(timeout=8)
+                self.worker = None
+                self.state = "closed"
+                self._kill_leftovers()
+                self.proc = None
+                self.prepared = False
+                self.prewarm()
+                continue
+            break
         if self.error:
             raise RuntimeError(self.error)
 
@@ -900,6 +913,10 @@ class ClaudeVoice:
                             DISPLAY.show("chat", mode="listening")
                         except Exception as e:
                             self.error = str(e)
+                            if "has been closed" in str(e):
+                                log("Claude's window was lost; it will be restarted")
+                                self.result.set()
+                                break          # ends this worker; the next start() launches a fresh window
                             self._window(browser, page, "minimized")
                             try:
                                 page.goto(S["claudeUrl"])
@@ -1082,6 +1099,8 @@ class ClaudeVoice:
                 log(f"Claude voice mode button clicked: {r.get('picked', '')!r}")
                 return True
         except Exception as e:
+            if "has been closed" in str(e):
+                raise          # Claude's window is gone: stop trying to click, the caller restarts it
             log(f"Voice button click problem: {str(e)[:160]}")
         return False
 
