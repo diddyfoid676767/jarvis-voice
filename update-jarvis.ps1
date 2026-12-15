@@ -1,26 +1,28 @@
 # Jarvis auto-updater. Runs at every start and nightly. Safe to run any time.
 # Downloads the latest Jarvis from the public GitHub repo, checks it, swaps it in, restarts Jarvis.
 # Your settings (jarvis-settings.json) are never touched. No keys or passwords are used.
+param([switch]$Interactive)   # -Interactive shows pop-ups (used by the desktop button)
 $Repo   = "diddyfoid676767/jarvis-voice"
 $Branch = "main"
 $Dest   = "C:\Dashboard\jarvis"
 $Base   = "https://raw.githubusercontent.com/$Repo/$Branch/"
-$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1"
+$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1", "UPDATE-JARVIS-NOW.cmd"
 $Log    = Join-Path $Dest "update.log"
 function Log($m) { "$(Get-Date -Format s)  $m" | Add-Content -Path $Log }
+function Tell($m) { if ($Interactive) { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($m, "Jarvis update", "OK", "Information") } }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 try {
   $remote = (Invoke-WebRequest -UseBasicParsing "$Base`VERSION?t=$([guid]::NewGuid())" -TimeoutSec 20).Content.Trim()
   $localFile = Join-Path $Dest "VERSION"
   $local = if (Test-Path $localFile) { (Get-Content $localFile -Raw).Trim() } else { "" }
-  if ($remote -eq $local) { exit 0 }
+  if ($remote -eq $local) { Tell "Jarvis is already up to date."; exit 0 }
   Log "Updating $local -> $remote"
   $tmp = Join-Path $env:TEMP ("jarvis-update-" + [guid]::NewGuid())
   New-Item -ItemType Directory -Path $tmp | Out-Null
   foreach ($f in $Files) { Invoke-WebRequest -UseBasicParsing "$Base$f`?t=$([guid]::NewGuid())" -OutFile (Join-Path $tmp $f) -TimeoutSec 60 }
   $vpy = Join-Path $Dest "venv\Scripts\python.exe"
   & cmd /c "`"$vpy`" -m py_compile `"$tmp\jarvis.py`" >nul 2>&1"
-  if ($LASTEXITCODE -ne 0) { Log "New jarvis.py didn't pass the check; keeping the old version."; exit 1 }
+  if ($LASTEXITCODE -ne 0) { Log "New jarvis.py didn't pass the check; keeping the old version."; Tell "The new version didn't pass its safety check, so I kept your current one."; exit 1 }
   $reqChanged = (Get-FileHash "$tmp\requirements.txt").Hash -ne (Get-FileHash (Join-Path $Dest "requirements.txt")).Hash
   # Stop the running copy, swap files, start again
   Get-CimInstance Win32_Process | Where-Object { $_.Name -like "python*.exe" -and $_.CommandLine -like "*jarvis.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
@@ -36,6 +38,8 @@ try {
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
   Start-Process (Join-Path $Dest "start-jarvis.cmd") -WindowStyle Hidden
   Log "Updated to $remote"
+  Tell "Jarvis updated and restarted."
 } catch {
   Log "Update check failed (will try again later): $($_.Exception.Message)"
+  Tell "Couldn't check for updates right now. Check the internet and try again."
 }

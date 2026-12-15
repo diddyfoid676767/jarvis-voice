@@ -8,7 +8,7 @@ function Step($t) { Write-Host "`n== $t" -ForegroundColor Cyan }
 
 Step "1/6 Copying Jarvis to $Dest"
 New-Item -ErrorAction Stop -ItemType Directory -Force -Path $Dest | Out-Null
-foreach ($f in "jarvis.py","requirements.txt","jarvis-settings.json","start-jarvis.cmd","update-jarvis.ps1","VERSION") {
+foreach ($f in "jarvis.py","requirements.txt","jarvis-settings.json","start-jarvis.cmd","update-jarvis.ps1","UPDATE-JARVIS-NOW.cmd","VERSION") {
   $src = Join-Path $PSScriptRoot $f
   if (Test-Path $src) {
     if ($f -eq "jarvis-settings.json" -and (Test-Path (Join-Path $Dest $f))) { continue }  # keep your own settings
@@ -90,6 +90,8 @@ Step "6/6 Starting Jarvis whenever the laptop turns on"
 $startup = [Environment]::GetFolderPath("Startup")
 $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $startup "Jarvis.lnk"))
 $lnk.TargetPath = "$Dest\start-jarvis.cmd"; $lnk.WindowStyle = 7; $lnk.Save()
+$d = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "Update Jarvis.lnk"))
+$d.TargetPath = "$Dest\UPDATE-JARVIS-NOW.cmd"; $d.WindowStyle = 7; $d.Save()
 # Nightly update check at 3:30 am (no admin needed)
 schtasks /Create /F /SC DAILY /ST 03:30 /TN "Jarvis update" /TR "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Dashboard\jarvis\update-jarvis.ps1" 2>&1 | Out-Null
 Get-CimInstance Win32_Process | Where-Object { $_.Name -like "python*.exe" -and $_.CommandLine -like "*jarvis.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
