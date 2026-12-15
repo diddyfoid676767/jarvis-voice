@@ -12,22 +12,22 @@
   .grid { height:100vh; display:grid; gap:2vw; padding:3vh 2.5vw; transition:opacity 3s; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); }
   .col { display:flex; flex-direction:column; gap:2vh; min-height:0; }
   body.night .grid { opacity:var(--night, .45); }
-  .card { background:var(--card); border-radius:2vh; padding:2.4vh 2vw; overflow:hidden; }
+  .card { background:linear-gradient(160deg,#171e2b,#121821); border:1px solid #1e2634; box-shadow:0 1vh 3vh #0006; border-radius:2.2vh; padding:2.4vh 2vw; overflow:hidden; }
   .label { font-size:2.2vh; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin-bottom:1.5vh; }
   #clock-card { flex:none; }
   #time { font-size:16vh; font-weight:200; line-height:1; font-variant-numeric:tabular-nums; }
   #time small { font-size:6vh; color:var(--dim); margin-left:1vw; }
   #date { font-size:4.5vh; color:var(--accent); margin-top:1vh; }
   #weather-card { flex:none; }
-  #sun { display:flex; justify-content:space-around; margin-top:1.6vh; font-size:2.8vh; color:var(--dim); }
+  #sun { display:flex; justify-content:space-around; margin-top:1.2vh; font-size:2.6vh; color:var(--dim); }
   #sun b { color:var(--accent); font-weight:500; margin-left:.6vw; }
   #wnow { display:flex; align-items:center; gap:2vw; }
-  #wicon { font-size:10vh; line-height:1; }
-  #wtemp { font-size:11vh; font-weight:200; line-height:1; }
-  #wdesc { font-size:4vh; } #wfeel { font-size:2.8vh; color:var(--dim); margin-top:.5vh; }
-  #forecast { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1vw; margin-top:2vh; }
-  .day { background:var(--tile); border-radius:1.5vh; padding:1.2vh 1vw; text-align:center; }
-  .day .d { font-size:2.6vh; color:var(--dim); } .day .i { font-size:5vh; margin:.3vh 0; }
+  #wicon { font-size:7vh; line-height:1; }
+  #wtemp { font-size:8vh; font-weight:200; line-height:1; }
+  #wdesc { font-size:3.2vh; } #wfeel { font-size:2.2vh; color:var(--dim); margin-top:.5vh; }
+  #forecast { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1vw; margin-top:1.4vh; }
+  .day { background:var(--tile); border-radius:1.5vh; padding:.8vh 1vw; text-align:center; }
+  .day .d { font-size:2.6vh; color:var(--dim); } .day .i { font-size:3.8vh; margin:.2vh 0; }
   .day .t { font-size:3.2vh; } .day .t span { color:var(--dim); } .day .r { font-size:2.4vh; color:var(--blue); margin-top:.5vh; }
   #today-card { flex:1; min-height:0; display:flex; flex-direction:column; }
   #timetable { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center;
@@ -44,12 +44,16 @@
   .lesson.small .when { width:11vw; }
   #overview-card { flex:1; min-height:0; display:flex; flex-direction:column; }
   #overview-card .watch { margin-top:auto; }
-  #greeting { font-size:4vh; margin-bottom:1vh; }
-  .row { display:flex; justify-content:space-between; gap:1vw; font-size:3vh; padding:.6vh 0; border-top:1px solid var(--line); }
+  #overview-card .label { margin-bottom:.8vh; }
+  #today-card .label { margin-bottom:.6vh; }
+  #timetable.full { padding:0 .5vw; }
+  #greeting { font-size:3.8vh; margin-bottom:1vh; }
+  .row { display:flex; justify-content:space-between; gap:1vw; font-size:2.8vh; padding:1vh 0; border-top:1px solid var(--line); }
   .row b { color:var(--accent); font-weight:500; } .row em { color:var(--dim); font-style:normal; font-size:2.8vh; margin-left:1vw; }
   .watch { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1vw; margin-top:1.5vh; }
-  .watch div { background:var(--tile); border-radius:1.5vh; padding:1.8vh 1vw; text-align:center; font-size:2.4vh; color:var(--dim); }
-  .watch b { display:block; font-size:4.6vh; color:var(--text); font-weight:400; }
+  .watch div { background:linear-gradient(180deg,#1f2938,#19212e); border-top:.35vh solid var(--c,#3a4660); border-radius:1.5vh; padding:1.8vh 1vw; text-align:center; font-size:2.2vh; color:var(--dim); }
+  .w-steps{--c:#5ad19a}.w-sleep{--c:#8f8cff}.w-hr{--c:#ff6b81}
+  .watch b { display:block; font-size:4.8vh; margin-top:.6vh; color:var(--text); font-weight:400; }
   #status { position:fixed; right:1vw; bottom:.5vh; font-size:1.6vh; color:#4a5568; }
   /* gentle motion; the slow drift also protects the TV from screen burn-in */
   body { background:linear-gradient(135deg,#0b0e14,#101827,#0b0e14); background-size:300% 300%; animation:drift 90s ease-in-out infinite; }
@@ -113,7 +117,7 @@
     <div id="greeting"></div>
     <div class="row"><span>Wake-up</span><span><b id="wake"></b><em id="wake-in"></em></span></div>
     <div class="row"><span>Wind-down</span><span><b id="wind"></b><em id="wind-in"></em></span></div>
-    <div class="watch" title="Garmin"><div>Steps<b id="steps">--</b></div><div>Sleep<b id="sleep">--</b></div><div>Heart rate<b id="hr">--</b></div></div>
+    <div class="watch" title="Garmin"><div class="w-steps">👟 Steps<b id="steps">--</b></div><div class="w-sleep">🌙 Sleep<b id="sleep">--</b></div><div class="w-hr">❤️ Heart rate<b id="hr">--</b></div></div>
   </div>
  </div>
 </div>
@@ -383,7 +387,7 @@ function renderTimetable(force) {
     }
   }
   box.className = "full";
-  box.innerHTML = html + (more ? `<div class="dayhead" style="margin-top:1.4vh">Coming up</div>` + more : "");
+  box.innerHTML = html + (more ? `<div style="margin-top:1.2vh"></div>` + more : "");
   // never overflow the card: drop items from the end until everything left fits (and no lonely heading is left behind)
   while (box.scrollHeight > box.clientHeight + 1 && box.lastElementChild) box.removeChild(box.lastElementChild);
   while (box.lastElementChild && box.lastElementChild.classList.contains("dayhead")) box.removeChild(box.lastElementChild);
