@@ -1012,7 +1012,11 @@ class ClaudeVoice:
                 log(f"Visible buttons on the Claude page: {r['labels']}")
             if r["found"]:
                 loc = page.locator("[data-jarvis-pick]").first
-                loc.click(timeout=3000)
+                try:
+                    loc.click(timeout=4000)
+                except Exception as e:
+                    log(f"Voice button normal click failed ({str(e)[:60]}); clicking it directly")
+                    page.evaluate("() => { const b = document.querySelector('[data-jarvis-pick]'); if (b) b.click(); }")
                 log(f"Claude voice mode button clicked: {r.get('picked', '')!r}")
                 return True
         except Exception as e:
@@ -1110,6 +1114,7 @@ class ClaudeVoice:
             page.wait_for_load_state("domcontentloaded")
             if self._send_persona(page):
                 self.prepared = "/chat/" in page.url
+                self._track(page.url)
                 log(f"Next chat is ready ahead of time ({page.url})")
         except Exception as e:
             log(f"Prepare-ahead problem (will do it when you ask): {str(e)[:140]}")
@@ -1157,6 +1162,11 @@ class ClaudeVoice:
                     last, since = cur, time.time()
                 elif cur and time.time() - since > 1.2:
                     break
+            for _ in range(20):      # the chat's web address can appear late; note it so it is cleaned up even after a restart
+                if "/chat/" in page.url:
+                    break
+                time.sleep(0.5)
+            self._track(page.url)
             return True
         except Exception as e:
             log(f"Persona message failed (carrying on): {e!r}")
@@ -1188,9 +1198,12 @@ class ClaudeVoice:
         """Remember chats Jarvis made, so any left behind (restart, update, crash) get deleted next start-up."""
         try:
             if "/chat/" not in url:
+                log(f"Couldn't note this chat for clean-up yet (address: {url})")
                 return
             cid = url.split("/chat/")[1].split("?")[0].split("/")[0]
             ids = set(self._read_pending())
+            if cid not in ids:
+                log(f"Noted chat {cid[:8]} for clean-up")
             ids.add(cid)
             open(self._pending_file(), "w").write("\n".join(sorted(ids)))
         except Exception:
