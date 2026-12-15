@@ -508,14 +508,9 @@ class ClaudeVoice:
                     raise RuntimeError("NOT_SIGNED_IN")
                 self._send_persona(page)
                 clicked = False
-                for _ in range(15):
-                    for sel in self.SELECTORS:
-                        loc = page.locator(sel).first
-                        if loc.count():
-                            loc.click(); clicked = True
-                            log(f"Claude voice mode started using {sel}")
-                            break
-                    if clicked:
+                for attempt in range(20):
+                    if self._click_voice_button(page, log_labels=(attempt in (3, 12))):
+                        clicked = True
                         break
                     time.sleep(1)
                 if not clicked:
@@ -550,6 +545,39 @@ class ClaudeVoice:
             self.ready.set()
         finally:
             self.done.set()
+
+    PICK_JS = """(patterns) => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+        return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none'; };
+      const btns = [...document.querySelectorAll('button, [role="button"]')].filter(vis);
+      const label = (b) => ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' +
+                            (b.getAttribute('data-testid') || '') + ' ' + (b.innerText || '')).trim();
+      document.querySelectorAll('[data-jarvis-pick]').forEach(e => e.removeAttribute('data-jarvis-pick'));
+      let chosen = null;
+      for (const pat of patterns) {
+        const re = new RegExp(pat[0], 'i'), no = pat[1] ? new RegExp(pat[1], 'i') : null;
+        chosen = btns.find(b => re.test(label(b)) && !(no && no.test(label(b))));
+        if (chosen) break;
+      }
+      if (chosen) chosen.setAttribute('data-jarvis-pick', '1');
+      return { found: !!chosen, labels: btns.map(label).filter(Boolean).slice(0, 60) };
+    }"""
+    PATTERNS = [["voice mode", None], ["use voice|start voice|voice conversation|voice chat", "dictat"],
+                ["voice", "dictat|microphone|mic\\b"], ["waveform|sound wave|audio|speak|talk", "dictat|microphone"]]
+
+    def _click_voice_button(self, page, log_labels=False):
+        try:
+            r = page.evaluate(self.PICK_JS, self.PATTERNS)
+            if log_labels or not r["found"] and log_labels:
+                log(f"Visible buttons on the Claude page: {r['labels']}")
+            if r["found"]:
+                loc = page.locator("[data-jarvis-pick]").first
+                loc.click(timeout=5000)
+                log("Claude voice mode button clicked")
+                return True
+        except Exception as e:
+            log(f"Voice button click problem: {str(e)[:160]}")
+        return False
 
     def _send_persona(self, page):
         """Types Jarvis's personality as the first message of this chat only (best effort)."""
