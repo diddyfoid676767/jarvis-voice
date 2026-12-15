@@ -1254,7 +1254,7 @@ CLAUDE = ClaudeVoice()
 
 def hand_to_claude(heard):
     """Open Claude voice mode. Returns a (spoken, title, shown, icon) result."""
-    DISPLAY.show("answer", heard=heard, title="Asking Claude", text="Claude is listening.\nJust talk. Answers will show here.\nSay \"Hey Jarvis\" to finish.", icon="🎙️", seconds=20)
+    DISPLAY.show("chat", mode="listening")   # the talk-screen orb appears straight away while Claude's chat opens
     try:
         CLAUDE.start()
     except Exception as e:
