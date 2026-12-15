@@ -38,6 +38,7 @@ DEFAULTS = {
     "activeFrom": "07:00",        # Jarvis wakes up (and gives a morning hello)
     "activeUntil": "21:30",       # Jarvis goes quiet for the night (timers still ring)
     "morningHello": True,
+    "autoMemory": True,           # after each chat, ask Claude for lasting facts and save them to memory.txt
     "autoDeleteChats": True,      # delete the chat Jarvis opened when it closes (best effort; if it fails the chat just stays in history)
     "persona": ("You are Jarvis, Eli's voice assistant on a TV in their bedroom in Yarraville, Melbourne. "
                 "Eli is a student at Westbourne Grammar School starting Year 12 (VCE) in 2027. "
@@ -109,6 +110,32 @@ def load_memory(limit=1200):
     except Exception as e:
         log(f"Couldn't read memory.txt: {e!r}")
         return ""
+
+
+AUTO_MARK = "# --- notes Jarvis added by itself (you can edit or delete these) ---"
+
+
+def add_auto_notes(new_notes, keep=20):
+    """Appends facts under the auto marker, skipping duplicates and keeping the newest `keep`."""
+    try:
+        load_memory()  # makes sure the file exists
+        with open(MEMORY_FILE, encoding="utf-8-sig") as f:
+            text = f.read()
+        head, _, tail = text.partition(AUTO_MARK)
+        old = [ln.strip() for ln in tail.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        have = {re.sub(r"\W+", " ", ln).strip().lower() for ln in old}
+        added = []
+        for n in new_notes:
+            key = re.sub(r"\W+", " ", n).strip().lower()
+            if key and key not in have:
+                have.add(key); old.append(n); added.append(n)
+        old = old[-keep:]
+        with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+            f.write(head.rstrip() + "\n\n" + AUTO_MARK + "\n" + "\n".join(old) + "\n")
+        return added
+    except Exception as e:
+        log(f"Couldn't save notes: {e!r}")
+        return []
 
 
 def get_json(url, timeout=8):
@@ -634,7 +661,10 @@ class ClaudeVoice:
                                 pass
                         self.result.set()
                     elif cmd == "close":
+                        transcript = ""
                         try:
+                            if S["autoMemory"]:
+                                transcript = page.evaluate(self.TRANSCRIPT_JS) or ""
                             if S["autoDeleteChats"]:
                                 self._delete_chat(page, start_url)
                             page.goto(S["claudeUrl"])   # leaving the page ends voice mode
@@ -643,6 +673,12 @@ class ClaudeVoice:
                         self.state = "closed"
                         self._window(browser, page, "minimized")
                         self.closed.set()
+                        if S["autoMemory"] and transcript:
+                            self._extract_memory(page, transcript)   # runs hidden, after Claude's window is already put away
+                            try:
+                                page.goto(S["claudeUrl"])
+                            except Exception:
+                                pass
                     elif self.state == "open":
                         try:
                             r = page.evaluate(self.READ_JS)
@@ -762,6 +798,68 @@ class ClaudeVoice:
         except Exception as e:
             log(f"Voice button click problem: {str(e)[:160]}")
         return False
+
+    TRANSCRIPT_JS = """() => {
+      const nodes = [...document.querySelectorAll('[data-testid="user-message"], .font-claude-response, .font-claude-message')];
+      return nodes.map(n => ((n.matches('[data-testid="user-message"]') ? 'Eli: ' : 'Jarvis: ') + n.innerText.trim())).join('\\n');
+    }"""
+
+    def _type_and_send(self, page, text):
+        box = None
+        for _ in range(15):
+            for sel in ('div[contenteditable="true"]', 'textarea'):
+                loc = page.locator(sel).first
+                if loc.count():
+                    box = loc
+                    break
+            if box:
+                break
+            time.sleep(1)
+        if not box:
+            return False
+        box.click()
+        box.fill(text)
+        page.keyboard.press("Enter")
+        return True
+
+    def _extract_memory(self, page, transcript):
+        """Opens a hidden text chat, asks Claude for lasting facts from the transcript, saves them, deletes that chat."""
+        try:
+            transcript = transcript.strip()
+            if len(transcript) < 150:
+                return
+            transcript = transcript[-5000:].replace("\n", " | ")
+            prompt = ("Below is a transcript of a voice chat between me (Eli) and you (Jarvis). Pick out at most 3 short, "
+                      "lasting facts about me that would be useful to remember in future chats (preferences, plans, dates, "
+                      "people, interests, goals). Ignore small talk, one-off questions, and anything sensitive such as "
+                      "passwords, money, health or other private details. Reply with each fact on its own line starting "
+                      "with 'NOTE: '. If nothing is worth remembering, reply with exactly 'NOTE: NONE'. Transcript: " + transcript)
+            page.goto("https://claude.ai/new")
+            page.wait_for_load_state("domcontentloaded")
+            if not self._type_and_send(page, prompt):
+                log("Memory: couldn't find the message box")
+                return
+            deadline = time.time() + 60
+            last, stable_since = "", time.time()
+            while time.time() < deadline:
+                time.sleep(2)
+                r = page.evaluate(self.READ_JS)
+                cur = r.get("ai", "")
+                if cur != last:
+                    last, stable_since = cur, time.time()
+                elif cur and time.time() - stable_since > 4:
+                    break
+            notes = [ln.strip()[5:].strip() for ln in last.splitlines() if ln.strip().upper().startswith("NOTE:")]
+            notes = [n for n in notes if n and n.upper() != "NONE"][:3]
+            if notes:
+                added = add_auto_notes(notes)
+                log(f"Memory: saved {len(added)} new note(s): {added}")
+            else:
+                log("Memory: nothing worth saving this time")
+            if S["autoDeleteChats"]:
+                self._delete_chat(page, page.url)
+        except Exception as e:
+            log(f"Memory step problem (skipped): {str(e)[:160]}")
 
     def _send_persona(self, page):
         """Types Jarvis's personality as the first message of this chat only (best effort)."""
