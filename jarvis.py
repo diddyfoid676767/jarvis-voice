@@ -38,6 +38,7 @@ DEFAULTS = {
     "activeFrom": "07:00",        # Jarvis wakes up (and gives a morning hello)
     "activeUntil": "21:30",       # Jarvis goes quiet for the night (timers still ring)
     "morningHello": True,
+    "prepareAhead": True,         # set up the next chat (intro message) in the hidden window so "Hey Jarvis" is quick
     "autoMemory": True,           # after each chat, ask Claude for lasting facts and save them to memory.txt
     "deleteChats": True,          # delete the chat Jarvis opened when it closes (best effort; if it fails the chat just stays in history)
     "persona": ("You are Jarvis, Eli's voice assistant on a TV in their bedroom in Yarraville, Melbourne. "
@@ -518,6 +519,7 @@ class ClaudeVoice:
         self.closed = threading.Event()
         self.warm_error = None
         self.memory_paused = False
+        self.prepared = False
 
     @property
     def active(self):
@@ -613,6 +615,7 @@ class ClaudeVoice:
                 page.wait_for_load_state("domcontentloaded")
                 self._window(browser, page, "minimized")
                 log(f"Claude window is ready in the background ({page.url})")
+                self._prepare(page)
                 shown = ("", "")
                 start_url = page.url
                 while self.proc is not None and self.proc.poll() is None:
@@ -627,10 +630,13 @@ class ClaudeVoice:
                             page.bring_to_front()
                             if "login" in page.url or "/logout" in page.url:
                                 raise RuntimeError("NOT_SIGNED_IN")
-                            if not page.url.startswith(S["claudeUrl"].split("?")[0]):
+                            used_prepared = bool(self.prepared) and "/chat/" in page.url
+                            self.prepared = False
+                            if not used_prepared and not page.url.startswith(S["claudeUrl"].split("?")[0]):
                                 page.goto(S["claudeUrl"])
                                 page.wait_for_load_state("domcontentloaded")
-                            self._send_persona(page)
+                            if not used_prepared:
+                                self._send_persona(page)
                             if S["newThreadEachTime"]:
                               try:
                                 page.wait_for_function(
@@ -678,6 +684,11 @@ class ClaudeVoice:
                         try:
                             if S["autoMemory"]:
                                 transcript = page.evaluate(self.TRANSCRIPT_JS) or ""
+                                rest = "\n".join(ln for ln in transcript.splitlines()
+                                                 if not ln.startswith("Eli: You are Jarvis") and not ln.strip().startswith("Jarvis: At your service"))
+                                if len(rest.strip()) < 150:   # spoken turns may not be in the usual places: read the whole chat area
+                                    full = page.evaluate(self.PAGE_TEXT_JS) or ""
+                                    transcript = full.replace(S.get("persona", ""), "")[-6000:]
                             if S["deleteChats"]:
                                 deleted = self._delete_chat(page, start_url)
                             page.goto(S["claudeUrl"])   # leaving the page ends voice mode
@@ -688,10 +699,7 @@ class ClaudeVoice:
                         self.closed.set()
                         if S["autoMemory"] and transcript and deleted and not self.memory_paused:
                             self._extract_memory(page, transcript)   # runs hidden, after Claude's window is already put away
-                            try:
-                                page.goto(S["claudeUrl"])
-                            except Exception:
-                                pass
+                        self._prepare(page)      # get the next chat ready ahead of time
                     elif self.state == "open":
                         try:
                             r = page.evaluate(self.READ_JS)
@@ -820,6 +828,8 @@ class ClaudeVoice:
             log(f"Voice button click problem: {str(e)[:160]}")
         return False
 
+    PAGE_TEXT_JS = """() => { const m = document.querySelector('main') || document.body; return (m.innerText || '').trim(); }"""
+
     TRANSCRIPT_JS = """() => {
       const nodes = [...document.querySelectorAll('[data-testid="user-message"], .font-claude-response, .font-claude-message')];
       return nodes.map(n => ((n.matches('[data-testid="user-message"]') ? 'Eli: ' : 'Jarvis: ') + n.innerText.trim())).join('\\n');
@@ -887,11 +897,27 @@ class ClaudeVoice:
         except Exception as e:
             log(f"Memory step problem (skipped): {str(e)[:160]}")
 
+    def _prepare(self, page):
+        """While idle, get the next chat ready: fresh chat page with the intro message already sent and answered."""
+        if self.prepared and "/chat/" in page.url:
+            return          # already have a ready chat; don't make another
+        self.prepared = False
+        if not S["prepareAhead"] or not S["claudeVoice"] or not is_active() or not (S.get("persona") or "").strip():
+            return
+        try:
+            page.goto(S["claudeUrl"])
+            page.wait_for_load_state("domcontentloaded")
+            if self._send_persona(page):
+                self.prepared = "/chat/" in page.url
+                log(f"Next chat is ready ahead of time ({page.url})")
+        except Exception as e:
+            log(f"Prepare-ahead problem (will do it when you ask): {str(e)[:140]}")
+
     def _send_persona(self, page):
         """Types Jarvis's personality as the first message of this chat only (best effort)."""
         text = (S.get("persona") or "").strip()
         if not text:
-            return
+            return False
         notes = load_memory()
         if notes:
             text += (" Things to remember about Eli (from their own notes file): " + notes +
@@ -909,7 +935,7 @@ class ClaudeVoice:
                 time.sleep(1)
             if not box:
                 log("Persona: couldn't find the message box")
-                return
+                return False
             box.click()
             box.fill(text)
             page.keyboard.press("Enter")
@@ -925,8 +951,10 @@ class ClaudeVoice:
                     last, since = cur, time.time()
                 elif cur and time.time() - since > 1.2:
                     break
+            return True
         except Exception as e:
             log(f"Persona message failed (carrying on): {e!r}")
+            return False
 
     TITLE_MENU_JS = """() => {
       const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
