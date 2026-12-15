@@ -40,6 +40,7 @@ DEFAULTS = {
     "morningHello": True,
     "autoDeleteChats": False,     # delete the chat Jarvis opened when it closes (best effort, off by default)
     "persona": "",                # typed intro message; not needed when the project has instructions
+    "endPhrases": ["end chat", "close chat", "stop chat", "that is all"],   # say one to close Claude's chat
     "claudeIdleSeconds": 15,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "chimeVolume": 0.25,          # 0 = silent, 1 = loud. The "Hey Jarvis" sound.
@@ -859,6 +860,7 @@ def main():
     audio = queue.Queue()
     CHUNK = 1280  # 80 ms at 16 kHz
     noise_floor, last_sound, seen_open = 200.0, time.time(), 0.0
+    end_rec = None
 
     def on_audio(indata, frames, t, status):
         if not VOICE.speaking.is_set():
@@ -889,6 +891,28 @@ def main():
                 if CLAUDE.opened_at != seen_open:
                     seen_open = CLAUDE.opened_at
                     last_sound = now_t
+                    try:
+                        end_rec = vosk.KaldiRecognizer(stt_model, 16000, json.dumps(list(S["endPhrases"]) + ["[unk]"]))
+                    except Exception as e:
+                        end_rec = None
+                        log(f"Close-phrase listener problem: {e!r}")
+                said_end = False
+                if end_rec is not None and data is not None:
+                    try:
+                        if end_rec.AcceptWaveform(data):
+                            heard_txt = json.loads(end_rec.Result()).get("text", "")
+                        else:
+                            heard_txt = json.loads(end_rec.PartialResult()).get("partial", "")
+                        said_end = any(ph in heard_txt for ph in S["endPhrases"])
+                    except Exception:
+                        pass
+                if said_end:
+                    log("Close phrase heard. Closing Claude.")
+                    CLAUDE.stop(); DISPLAY.show("idle"); chime("done")
+                    while not audio.empty():
+                        audio.get_nowait()
+                    wake.reset()
+                    continue
                 quiet = now_t - last_sound
                 if (now_t - CLAUDE.opened_at > float(S["claudeGraceSeconds"]) and quiet > float(S["claudeIdleSeconds"])) \
                         or now_t - CLAUDE.opened_at > 60 * float(S["claudeMaxMinutes"]):
