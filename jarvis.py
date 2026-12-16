@@ -1141,6 +1141,7 @@ class ClaudeVoice:
                                 threading.Thread(target=route_request, args=(cur[0], self), daemon=True).start()
                         # Claude says it is passing a job on: send that request to the Claude desktop app by itself
                         if cur[1] and re.search(r"passing that to the claude app", cur[1].lower()) \
+                                and ai_changed_at >= user_changed_at \
                                 and getattr(self, "_app_user", "") and getattr(self, "_app_sent", "") != self._app_user:
                             self._app_sent = self._app_user
                             task = self._app_user.strip()
@@ -2176,6 +2177,45 @@ ASKAPP_RE = (r"\b(?:ask|tell|get)\s+(?:the\s+)?claude(?:\s+(?:app|desktop(?:\s+a
              r"|\buse\s+(?:the\s+)?(?:computer|screen)\s+control\s+(?:to\s+)?(.{4,})$")
 
 
+
+UIA_PS = r"""
+param([long]$Hwnd, [string]$Action)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$AE = [System.Windows.Automation.AutomationElement]; $CT = [System.Windows.Automation.ControlType]
+$root = $AE::FromHandle([IntPtr]$Hwnd)
+function Find-All($types) {
+  $conds = @(); foreach ($t in $types) { $conds += New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $t) }
+  $or = New-Object System.Windows.Automation.OrCondition($conds)
+  return $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $or)
+}
+$out = @{ ok = $false; names = @(); detail = "" }
+if ($Action -eq "newchat") {
+  $els = Find-All @($CT::Button, $CT::Hyperlink, $CT::MenuItem, $CT::TabItem, $CT::ListItem, $CT::Text)
+  $hit = $null
+  foreach ($e in $els) {
+    $n = [string]$e.Current.Name
+    if ($n.Length -gt 0 -and $out.names.Count -lt 40) { $out.names += $n.Substring(0, [Math]::Min(30, $n.Length)) }
+    if (-not $hit -and $n -match '^\s*(New chat|New session|New conversation|New task)\s*$') { $hit = $e }
+  }
+  if ($hit) {
+    try { ($hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke(); $out.ok = $true; $out.detail = "invoked: " + $hit.Current.Name }
+    catch { try { $hit.SetFocus(); $out.detail = "focused only: " + $hit.Current.Name } catch { $out.detail = "found but not clickable" } }
+  } else { $out.detail = "no New chat button seen" }
+}
+elseif ($Action -eq "composer") {
+  $els = Find-All @($CT::Edit, $CT::Document)
+  $best = $null
+  foreach ($e in $els) { if (-not $e.Current.IsOffscreen) { $best = $e } }
+  if ($best) {
+    try { $best.SetFocus() } catch {}
+    $val = ""
+    try { $val = ($best.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value } catch {}
+    $out.ok = $true; $out.detail = "empty=" + ([string]::IsNullOrWhiteSpace($val)) + " name=" + $best.Current.Name
+  } else { $out.detail = "no input box seen" }
+}
+$out | ConvertTo-Json -Compress
+"""
+
 class AskApp:
     def __init__(self):
         self.active = False
@@ -2222,6 +2262,17 @@ class AskApp:
             u.keybd_event(v, 0, 2, 0)
         time.sleep(0.15)
 
+    def _uia(self, h, action):
+        import subprocess, tempfile
+        try:
+            path = os.path.join(tempfile.gettempdir(), "jarvis-uia.ps1")
+            open(path, "w", encoding="utf-8").write(UIA_PS)
+            p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path, "-Hwnd", str(h), "-Action", action],
+                               capture_output=True, text=True, timeout=40, creationflags=0x08000000)
+            return json.loads(p.stdout.strip().splitlines()[-1])
+        except Exception as e:
+            return {"ok": False, "detail": f"uia problem: {str(e)[:80]}", "names": []}
+
     def start(self, task):
         if self.active:
             return False
@@ -2256,8 +2307,19 @@ class AskApp:
                 return
             self._front(h)
             time.sleep(0.8)
-            self._keys(0x11, 0x10, 0x4F)                    # Ctrl+Shift+O: new chat
-            time.sleep(1.5)
+            r = self._uia(h, "newchat")
+            log(f"Ask the Claude app: new chat via the button: {r.get('detail')}")
+            if not r.get("ok"):
+                log(f"Ask the Claude app: buttons seen: {r.get('names')}")
+                self._keys(0x11, 0x10, 0x4F)                # fallback: Ctrl+Shift+O (new chat)
+            time.sleep(2.0)
+            c = self._uia(h, "composer")
+            log(f"Ask the Claude app: input box: {c.get('detail')}")
+            if not c.get("ok") or "empty=False" in str(c.get("detail")):
+                log("Ask the Claude app: not on an empty new chat, so nothing was sent")
+                DISPLAY.show("answer", title="Claude app", text="I couldn't open a fresh chat in the Claude app, so I didn't send it.",
+                             icon="⚠️", seconds=12)
+                return
             msg = ("Please do this by controlling my computer with computer use (open the apps you need and ask to use them; I will allow them): " + task)
             subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JARVIS_MSG"],
                            env=dict(os.environ, JARVIS_MSG=msg), timeout=15, creationflags=0x08000000)
