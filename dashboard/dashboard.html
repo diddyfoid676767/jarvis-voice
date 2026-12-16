@@ -186,10 +186,10 @@
   #m-time { display:flex; justify-content:space-between; margin-top:1vh; font-size:2.1vh; opacity:.6; }
   #m-vis { position:absolute; left:0; right:0; bottom:0; width:100%; height:24vh; }
   #m-mini { display:none; }
-  body.chatting #music { inset:auto; left:2.4vw; bottom:3vh; width:34vw; height:11vh; border-radius:2.2vh; background:#140d26;
+  body.chatting #music, body.mmini #music { inset:auto; left:2.4vw; bottom:3vh; width:34vw; height:11vh; border-radius:2.2vh; background:#140d26;
            border:1px solid rgba(255,255,255,.16); box-shadow:0 1.6vh 5vh rgba(0,0,0,.5); }
-  body.chatting #m-bg, body.chatting #m-main, body.chatting #m-vis { display:none; }
-  body.chatting #m-mini { display:flex; align-items:center; gap:1.4vw; height:100%; padding:0 1.4vw; }
+  body.chatting #m-bg, body.chatting #m-main, body.chatting #m-vis, body.mmini #m-bg, body.mmini #m-main, body.mmini #m-vis { display:none; }
+  body.chatting #m-mini, body.mmini #m-mini { display:flex; align-items:center; gap:1.4vw; height:100%; padding:0 1.4vw; }
   #m-mini .art { width:8vh; height:8vh; border-radius:1.2vh; background:#1b1530 center/cover no-repeat; flex:none; }
   #m-mini .txt { min-width:0; flex:1; }
   #m-mini .t { font-size:2.6vh; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -795,7 +795,8 @@ function handlePanel(p) {
   if (sig === panelId) return;
   panelId = sig;
   const cmd = p.command || "open";
-  if (cmd === "close" || p.kind === "none") { panelHide(); return; }
+  if (cmd === "close" || p.kind === "none") { panelHide(); document.body.classList.remove("mmini"); return; }
+  if (cmd === "mini" || cmd === "full") { document.body.classList.toggle("mmini", cmd === "mini"); return; }   // "exit fullscreen" / "make the player fullscreen"
   if (cmd === "open") {
     panelHide();
     $("p-bar").textContent = p.title || "";
@@ -830,7 +831,7 @@ function musicUi() {
 function visFrame(ts) {
   mRaf = requestAnimationFrame(visFrame);
   if (ts - mLast < 33) return; mLast = ts;                            // ~30 fps keeps the laptop cool
-  if (!$("music").classList.contains("on") || document.body.classList.contains("chatting")) return;
+  if (!$("music").classList.contains("on") || document.body.classList.contains("chatting") || document.body.classList.contains("mmini")) return;
   const cv = $("m-vis"), c = cv.getContext("2d"), W = cv.width, H = cv.height, n = 64, bw = W / n;
   mT += mState.paused ? 0 : 0.045;
   if (!mState.paused) mState.pos += 33;                              // smooth progress between the player's updates
