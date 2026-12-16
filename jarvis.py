@@ -2225,7 +2225,8 @@ elseif ($Action -eq "send") {
   $hit = $null
   foreach ($e in $els) {
     $n = [string]$e.Current.Name
-    if ($n -match '^\s*(Send|Send message|Send prompt|Submit)\s*$' -and -not $e.Current.IsOffscreen) { $hit = $e }
+    if ($n.Length -gt 0 -and $out.names.Count -lt 40) { $out.names += $n.Substring(0, [Math]::Min(30, $n.Length)) }
+    if ($n -match '(?i)^\s*(send|submit)\b|\bsend (message|prompt)' -and -not $e.Current.IsOffscreen) { $hit = $e }
   }
   if ($hit) {
     try { ($hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke(); $out.ok = $true; $out.detail = "invoked: " + $hit.Current.Name }
@@ -2383,15 +2384,20 @@ class AskApp:
                 self._keys(0x11, 0x56)                      # Ctrl+V into the (verified) chat box
                 time.sleep(0.6)
             stuck = True
-            for attempt in (1, 2, 3):
-                if attempt in (1, 3):
-                    sb = self._uia(h, "send")                # clicking Send needs no keyboard focus
+            time.sleep(2.0)                                 # let the page finish loading before sending
+            for attempt in (1, 2, 3, 4, 5):
+                self._front(h); time.sleep(0.5)
+                if attempt >= 2:
+                    self._uia(h, "composer")                # put the cursor in the box
+                    if attempt in (2, 4):
+                        self._keys(0x20); time.sleep(0.2); self._keys(0x08); time.sleep(0.3)   # nudge so the page notices the text
+                if attempt in (1, 3, 5):
+                    sb = self._uia(h, "send")
                     log(f"Ask the Claude app: Send button (try {attempt}): {sb.get('detail')}")
-                    if not sb.get("ok") and attempt == 1:
-                        self._front(h); time.sleep(0.4)
+                    if not sb.get("ok"):
+                        log(f"Ask the Claude app: buttons seen: {sb.get('names')}")
                         self._keys(0x0D)
                 else:
-                    self._front(h); time.sleep(0.5)
                     self._keys(0x0D)                        # Enter
                 time.sleep(2.0)
                 after = self._uia(h, "composer")
