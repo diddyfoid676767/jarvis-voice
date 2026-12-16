@@ -568,6 +568,8 @@ SHOW_RE = (r"\b(?:show me|show us|pull up|bring up|put up|display|let me see|can
 
 def show_topic(t):
     """'show me pictures of the Eiffel Tower' -> 'eiffel tower'; None if this isn't a picture request."""
+    if not re.search(r"\b(?:pictures?|photos?|images?|pics?|photographs?)\b", t):
+        return None          # only an explicit "show me pictures of ..." ever reaches the pictures feature
     m = re.search(SHOW_RE, t)
     if not m:
         return None
