@@ -731,7 +731,9 @@ function showJarvis(m) {
   $("pill").textContent = st === "thinking" ? "Thinking…" : "Listening…";
   $("pill").classList.toggle("on", st === "listening" || st === "thinking");
   const chatOn = st === "chat";
-  document.body.classList.toggle("chatting", st !== "idle");      // music shrinks to a mini bar while Jarvis is listening / talking / answering
+  if (st === "idle" || st === "listening") mFullHold = false;     // a song that has just been asked for stays full screen until you speak again
+  document.body.classList.toggle("chatting", st !== "idle" && !mFullHold);      // music shrinks to a mini bar while Jarvis is listening / talking / answering
+  musicDuck(st === "chat" && m.mode === "speaking");
   $("chat").classList.toggle("on", chatOn);
   document.body.classList.toggle("busy", chatOn);
   if (!chatOn) orbShow(false);
@@ -767,6 +769,13 @@ function renderTimers() {
 
 // ---- Embedded panel (Spotify / YouTube / web page) driven by the "panel" field of the /jarvis feed ----
 // panel = {id, kind:"spotify"|"youtube"|"web"|"none", uri, url, title, command:"open"|"playpause"|"next"|"prev"|"volup"|"voldown"|"mute"|"close"}
+let mFullHold = false, mDucked = false;
+// The Spotify embed has no volume control, so the music pauses while Claude is talking and carries on afterwards
+function musicDuck(talking) {
+  if (!spCtl) { mDucked = false; return; }
+  if (talking && !mDucked && !mState.paused) { mDucked = true; try { spCtl.pause(); } catch (e) {} }
+  else if (!talking && mDucked) { mDucked = false; try { spCtl.resume(); } catch (e) {} }
+}
 let panelId = null, spCtl = null, spApi = null, spQueue = null;
 function panelHide() { musicClose(); spCtl = null; spQueue = null; $("panel").classList.remove("on", "web"); $("p-body").innerHTML = ""; }
 function panelFrame(src, h) {
@@ -852,6 +861,8 @@ async function musicOpen(p) {
   musicMeta(p.title || "", p.artist || "", p.art || "");
   mState = { paused: false, pos: 0, dur: 0 };
   $("m-kind").textContent = mm[1] === "track" ? "NOW PLAYING" : mm[1].toUpperCase();
+  mFullHold = document.body.classList.contains("chatting") || mFullHold; if (mFullHold) document.body.classList.remove("chatting");
+  mDucked = false;
   $("music").classList.add("on"); musicUi();
   if (!mRaf) mRaf = requestAnimationFrame(visFrame);
   if (!p.art || !p.title) {                                           // no details in the feed: ask Spotify's public oEmbed for title and cover
