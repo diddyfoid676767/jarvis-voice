@@ -772,9 +772,48 @@ function renderTimers() {
 let mFullHold = false, mDucked = false;
 // The Spotify embed has no volume control, so the music pauses while Claude is talking and carries on afterwards
 function musicDuck(talking) {
+  if (sdkPlayer && sdkOk) {                                 // real Spotify player: turn it down to about a quarter while Claude talks
+    if (talking && !mDucked) { mDucked = true; sdkPlayer.getVolume().then(v => { sdkVol = v > 0.05 ? v : sdkVol; try { sdkPlayer.setVolume(Math.max(0.05, sdkVol * 0.25)); } catch (e) {} }).catch(() => {}); }
+    else if (!talking && mDucked) { mDucked = false; try { sdkPlayer.setVolume(sdkVol); } catch (e) {} }
+    return;
+  }
   if (!spCtl) { mDucked = false; return; }
   if (talking && !mDucked && !mState.paused) { mDucked = true; try { spCtl.pause(); } catch (e) {} }
   else if (!talking && mDucked) { mDucked = false; try { spCtl.resume(); } catch (e) {} }
+}
+// Spotify's Web Playback SDK: the dashboard becomes a Spotify device called "Jarvis Dashboard". Jarvis plays, skips, queues and sets volume through the Spotify Web API;
+// the page only shows what is playing. The access token comes from Jarvis on this laptop (127.0.0.1 only) and never goes anywhere else.
+let sdkPlayer = null, sdkOk = false, sdkVol = 0.8, sdkTries = 0;
+async function sdkToken() { const r = await fetch("http://127.0.0.1:8798/token", {cache:"no-store"}); if (!r.ok) throw 0; return (await r.json()).access_token; }
+async function sdkInit() {
+  if (sdkPlayer || window._sdkLoading) return;
+  try { await sdkToken(); } catch (e) { setTimeout(sdkInit, Math.min(60000, 8000 * ++sdkTries)); return; }   // not signed in yet: try again later
+  window._sdkLoading = 1;
+  window.onSpotifyWebPlaybackSDKReady = () => {
+    sdkPlayer = new Spotify.Player({ name: "Jarvis Dashboard", volume: 0.8, getOAuthToken: cb => { sdkToken().then(cb).catch(() => {}); } });
+    sdkPlayer.addListener("ready", () => { sdkOk = true; });
+    sdkPlayer.addListener("not_ready", () => { sdkOk = false; });
+    sdkPlayer.addListener("player_state_changed", (st) => {
+      if (!st) return;
+      mState.paused = !!st.paused; mState.pos = st.position || 0; mState.dur = st.duration || mState.dur;
+      const t = st.track_window && st.track_window.current_track;
+      if (t && $("music").classList.contains("on")) musicMeta(t.name, (t.artists || []).map(a => a.name).join(", "), ((t.album && t.album.images) || [])[0] ? t.album.images[0].url : "");
+      musicUi();
+    });
+    sdkPlayer.connect();
+    try { sdkPlayer.activateElement(); } catch (e) {}
+  };
+  const sc = document.createElement("script"); sc.src = "https://sdk.scdn.co/spotify-player.js"; sc.async = true; document.head.appendChild(sc);
+}
+function musicNow(p) {                                       // Jarvis says what is playing: show it, do not start anything
+  musicMeta(p.title || "", p.artist || "", p.art || "");
+  $("m-kind").textContent = "NOW PLAYING";
+  if (!$("music").classList.contains("on")) {
+    mFullHold = document.body.classList.contains("chatting") || mFullHold; if (mFullHold) document.body.classList.remove("chatting");
+    $("music").classList.add("on");
+  }
+  musicUi();
+  if (!mRaf) mRaf = requestAnimationFrame(visFrame);
 }
 let panelId = null, spCtl = null, spApi = null, spQueue = null;
 function panelHide() { musicClose(); spCtl = null; spQueue = null; $("panel").classList.remove("on", "web"); $("p-body").innerHTML = ""; }
@@ -806,6 +845,7 @@ function handlePanel(p) {
   const cmd = p.command || "open";
   if (cmd === "close" || p.kind === "none") { panelHide(); document.body.classList.remove("mmini"); return; }
   if (cmd === "mini" || cmd === "full") { document.body.classList.toggle("mmini", cmd === "mini"); return; }   // "exit fullscreen" / "make the player fullscreen"
+  if (cmd === "now" && p.kind === "spotify") { musicNow(p); return; }
   if (cmd === "open") {
     panelHide();
     $("p-bar").textContent = p.title || "";
@@ -886,6 +926,7 @@ async function musicOpen(p) {
     if (!window._spScript) { window._spScript = 1; const sc = document.createElement("script"); sc.src = "https://open.spotify.com/embed/iframe-api/v1"; sc.async = true; document.head.appendChild(sc); }
   }
 }
+sdkInit();
 async function pollJarvis() {
   try {
     const m = await (await fetch(CONFIG.helperUrl + "/jarvis", {cache:"no-store"})).json();
