@@ -878,7 +878,8 @@ async function pollJarvis() {
   try {
     const m = await (await fetch(CONFIG.helperUrl + "/jarvis", {cache:"no-store"})).json();
     jTimers = Array.isArray(m.timers) ? m.timers : (m.timers ? [m.timers] : []);
-    if (m.id !== jId) { jId = m.id; showJarvis(m); }
+    // Also react when Jarvis says "idle" while the talk screen is still up: a restarted Jarvis can reuse an old id, which would leave the screen stuck.
+    if (m.id !== jId || ((m.state || "idle") === "idle" && $("chat").classList.contains("on"))) { jId = m.id; showJarvis(m); }
     handlePanel(m.panel);
   } catch (e) {
     if (location.protocol !== "file:" && !demoDone) { // hosted preview only: show what a Jarvis answer looks like
