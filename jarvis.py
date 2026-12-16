@@ -59,6 +59,7 @@ DEFAULTS = {
     "endPhrases": ["goodbye for now", "end chat"],   # say this to close Claude's chat (fixed in the code, whatever the settings file says)
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
+    "picturesEnabled": False,     # Jarvis's own picture search is off; pictures and "show me" jobs go to the Claude app
     "autoHandOff": True,          # Claude says "Passing that to the Claude app" for laptop jobs and Jarvis sends it to the desktop app
     "laptopControl": True,        # "on the laptop, ..." hands tasks to Claude Code on this laptop (needs it installed + signed in)
     "controlMaxMinutes": 10,
@@ -568,6 +569,8 @@ SHOW_RE = (r"\b(?:show me|show us|pull up|bring up|put up|display|let me see|can
 
 def show_topic(t):
     """'show me pictures of the Eiffel Tower' -> 'eiffel tower'; None if this isn't a picture request."""
+    if not S.get("picturesEnabled", False):
+        return None          # the built-in picture search is off: picture requests go to the Claude app instead
     if not re.search(r"\b(?:pictures?|photos?|images?|pics?|photographs?)\b", t):
         return None          # only an explicit "show me pictures of ..." ever reaches the pictures feature
     m = re.search(SHOW_RE, t)
@@ -2371,8 +2374,9 @@ ACTION_RE = (r"^(?:hey jarvis[, ]+|jarvis[, ]+)?(?:please[, ]+)?(?:(?:can|could|
 def is_action_request(text):
     """True if it sounds like 'do something on the laptop' (open, find, create, tidy ...), not a question or a picture request."""
     t = " ".join(re.sub(r"[^\w\s'+.:/-]", " ", text.lower()).split())
-    if re.search(r"\b(?:pictures?|photos?|images?|pics?) (?:of|for)\b", t):
-        return False
+    if re.search(r"\b(?:pictures?|photos?|images?|pics?|photographs?)\b", t):
+        # picture requests ("show me pictures of ...", "find photos of ...") go to the Claude app now
+        return bool(S.get("picturesEnabled", False) is False and re.search(r"\b(?:show|find|get|pull up|bring up|put up|look up|search|display)\b", t))
     return bool(re.match(ACTION_RE, t))
 
 
