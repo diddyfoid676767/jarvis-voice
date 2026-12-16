@@ -89,7 +89,9 @@ try {
   $local = if (Test-Path $localFile) { (Get-Content $localFile -Raw).Trim() } else { "" }
   Ensure-NotesShortcut
   Sync-Dashboard $hdr $Base
-  if ($remote -eq $local) { Log "Already up to date ($local)"; Tell "Jarvis is already up to date ($local)."; exit 0 }
+  $missing = @($Files | Where-Object { -not (Test-Path (Join-Path $Dest $_)) })   # a new helper file added to the list: fetch it even if the version matches
+  if (($remote -eq $local) -and ($missing.Count -eq 0)) { Log "Already up to date ($local)"; Tell "Jarvis is already up to date ($local)."; exit 0 }
+  if ($missing.Count -gt 0) { Log ("Missing files: " + ($missing -join ", ")) }
   # Never restart Jarvis in the middle of a conversation (the desktop button can still force it)
   $busy = Join-Path $Dest ".busy"
   if ((-not $Interactive) -and (Test-Path $busy) -and (((Get-Date) - (Get-Item $busy).LastWriteTime).TotalSeconds -lt 20)) {
