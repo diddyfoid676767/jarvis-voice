@@ -12,32 +12,38 @@ try {
   Say "Claude app found: $exe"
   $ok = [Windows.Forms.MessageBox]::Show("This closes the Claude desktop app and opens it again for a moment with a test door open. Save anything you're typing in it first.`n`nContinue?", $Title, "OKCancel", "Question")
   if ($ok -ne "OK") { exit 0 }
-  $procs | ForEach-Object { try { Stop-Process -Id $_.Id -Force } catch {} }
+  $procs | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } catch {} }
   Start-Sleep -Seconds 3
   # Store (MSIX) apps can't be started from their .exe by hand: ask Windows to activate the app and pass the flag along
   Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
 [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IApplicationActivationManager {
-  int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, [MarshalAs(UnmanagedType.LPWStr)] string arguments, int options, out uint processId);
-  int ActivateForFile(string a, IntPtr b, string c, out uint d);
-  int ActivateForProtocol(string a, IntPtr b, out uint d);
+interface IApplicationActivationManager {
+  [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, [MarshalAs(UnmanagedType.LPWStr)] string arguments, int options, out uint processId);
+  [PreserveSig] int ActivateForFile([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, IntPtr itemArray, [MarshalAs(UnmanagedType.LPWStr)] string verb, out uint processId);
+  [PreserveSig] int ActivateForProtocol([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, IntPtr itemArray, out uint processId);
 }
-[ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] public class ApplicationActivationManager { }
+[ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] class ApplicationActivationManager { }
+public static class AppLauncher {
+  public static uint Launch(string id, string args) {
+    var m = (IApplicationActivationManager)new ApplicationActivationManager();
+    uint pid; int hr = m.ActivateApplication(id, args, 0, out pid);
+    if (hr < 0) throw new Exception("Windows said 0x" + hr.ToString("X8"));
+    return pid;
+  }
+}
 "@
   $aumid = (Get-StartApps | Where-Object { $_.Name -eq "Claude" } | Select-Object -First 1).AppID
   Say "App id: $aumid"
   $started = $false
   if ($aumid) {
     try {
-      $mgr = New-Object ApplicationActivationManager
-      [uint32]$apid = 0
-      $hr = ([IApplicationActivationManager]$mgr).ActivateApplication($aumid, "--remote-debugging-port=$Port", 0, [ref]$apid)
-      Say "Activated through Windows (result $hr)"
+      $apid = [AppLauncher]::Launch($aumid, "--remote-debugging-port=$Port")
+      Say "Activated through Windows (process $apid)"
       $started = $true
     } catch { Say ("Windows activation problem: " + $_.Exception.Message) }
   }
-  if (-not $started) { try { Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port"; $started = $true } catch { Say ("Direct start problem: " + $_.Exception.Message) } }
+  if (-not $started -and -not $aumid) { try { Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port"; $started = $true } catch { Say ("Direct start problem: " + $_.Exception.Message) } }
   $res = $null
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 1
