@@ -2462,6 +2462,9 @@ def is_action_request(text):
     return bool(re.match(ACTION_RE, t))
 
 
+NEEDS_SCREEN_RE = re.compile(r"\b(?:click|double click|right click|tap|press the|scroll|drag|drop|type (?:in|into)|fill (?:in|out)|select|on (?:the |my )?screen|on this page|the (?:first|second|third|fourth|fifth|top|next|last) (?:one|result|link|video|song|item|button)|this (?:button|link|video|page|window|tab)|sign in|log ?in)\b")
+
+
 def route_request(said, voice_chat):
     """Fixed commands first (music, TV, pause...). If none matched and it sounds like a laptop job, send it to the Claude app."""
     try:
@@ -2473,7 +2476,12 @@ def route_request(said, voice_chat):
         task = said.strip()
         if task and not task.startswith("You are Jarvis") and getattr(voice_chat, "_app_sent", "") != task:
             voice_chat._app_sent = task
-            log(f"Looks like a laptop job, handing it to the Claude app: {task[:100]!r}")
+            if S.get("backgroundFirst", True) and not NEEDS_SCREEN_RE.search(" " + task.lower() + " ") and CONTROL.exe():
+                log(f"Looks like a laptop job, doing it quietly in the background: {task[:100]!r}")
+                if CONTROL.start(task):
+                    voice_chat.end_requested = True
+                return
+            log(f"Looks like a laptop job that needs the screen, handing it to the Claude app: {task[:100]!r}")
             def _done():
                 voice_chat.end_requested = True      # the voice chat steps aside only once the request has really been sent
             ASKAPP.start(task, voice_chat.history_text(), on_sent=_done)
