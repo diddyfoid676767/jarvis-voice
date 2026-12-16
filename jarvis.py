@@ -669,7 +669,7 @@ def skill_timer(text, heard):
 def clean_reply(text):
     """Tidies Claude's reply text for the TV: drops the screen-reader prefix, icon glyphs, button/time lines and repeats."""
     text = re.sub("[\ue000-\uf8ff]", "", text or "")
-    text = re.sub(r"^\s*Claude responded:?\s*", "", text)
+    text = re.sub(r"(?m)^\s*Claude responded:?\s*", "", text)
     out = []
     for ln in text.splitlines():
         t = ln.strip()
@@ -694,6 +694,14 @@ def clean_reply(text):
         out = out[1:]
         while out and out[0] == "":
             out = out[1:]
+    # the screen-reader copy of a reply can be a shorter version of the visible paragraph ("Very good, Eli." then "Very good, Eli. Goodbye..."):
+    # drop a line when a later line starts with the same words, and a sentence said twice in a row inside one line
+    keep = []
+    for i, ln in enumerate(out):
+        if ln and any(len(ln) >= 6 and later.startswith(ln) and later != ln for later in out[i + 1:]):
+            continue
+        keep.append(re.sub(r"(?<![\w])([^.!?\n]{3,200}[.!?])\s+\1(?=\s|$)", r"\1", ln))
+    out = keep
     return "\n".join(out).strip()
 
 
