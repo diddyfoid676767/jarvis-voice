@@ -154,6 +154,9 @@ def get_json(url, timeout=8):
         return json.loads(r.read().decode("utf-8"))
 
 
+_TLS_PREF = [None]
+
+
 def secure_read(req, timeout=10):
     """Reads a web request even when Python doesn't trust the site's certificate (seen on some laptops):
     tries Python's normal store, then the certifi bundle, then Windows itself (PowerShell), which fetches missing certificates."""
@@ -165,10 +168,14 @@ def secure_read(req, timeout=10):
         ctxs.append(ssl.create_default_context(cafile=certifi.where()))
     except Exception:
         pass
+    if _TLS_PREF[0] is not None and _TLS_PREF[0] < len(ctxs):
+        ctxs.insert(0, ctxs.pop(_TLS_PREF[0]))      # start with what worked last time
     for ctx in ctxs:
         try:
             with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-                return r.read()
+                data = r.read()
+                _TLS_PREF[0] = 0 if ctx is None else 1
+                return data
         except Exception as e:
             last = e
             if "CERTIFICATE" not in str(e).upper() and "SSL" not in str(e).upper():
@@ -1902,8 +1909,19 @@ def run_voice_command(said):
 def busy_marker():
     """Keeps a '.busy' file fresh while Jarvis is in a chat or speaking, so the updater never restarts it mid-conversation."""
     path = os.path.join(HERE, ".busy")
+    stuck = 0
     while True:
         try:
+            # safety net: if the chat screen is still up but no chat is open, put the TV back to idle
+            lt = DISPLAY.latest
+            if lt and lt.get("state") == "chat" and not CLAUDE.active and CLAUDE.cmds.empty():
+                stuck += 1
+                if stuck >= 2:
+                    stuck = 0
+                    log("TV was still showing the chat screen after the chat ended; returning to the dashboard")
+                    DISPLAY.show("idle")
+            else:
+                stuck = 0
             if CLAUDE.active or CLAUDE.state not in ("closed", "") or not CLAUDE.cmds.empty() or VOICE.speaking.is_set():
                 with open(path, "w") as f:
                     f.write(str(time.time()))
@@ -1918,8 +1936,10 @@ def update_watcher():
     """Checks GitHub for a new Jarvis every 5 minutes (never while a Claude chat is open)."""
     import subprocess
     script = os.path.join(HERE, "update-jarvis.ps1")
+    first = True
     while True:
-        time.sleep(300)
+        time.sleep(60 if first else 300)     # first check a minute after start-up (start-up itself no longer waits for it)
+        first = False
         if CLAUDE.active or not os.path.exists(script) or os.path.exists(os.path.join(HERE, ".no-update")):
             continue
         try:
@@ -2031,6 +2051,8 @@ def main():
     import vosk
     from openwakeword.model import Model
 
+    if S["claudeVoice"]:
+        CLAUDE.prewarm()   # start Claude's hidden window straight away, while the speech models load (faster after a boot)
     vosk.SetLogLevel(-1)
     vosk_dir = os.path.join(HERE, "models", "vosk")
     stt_model = vosk.Model(vosk_dir)
@@ -2055,8 +2077,6 @@ def main():
     threading.Thread(target=schedule_watcher, daemon=True).start()
     threading.Thread(target=busy_marker, daemon=True).start()
     threading.Thread(target=update_watcher, daemon=True).start()
-    if S["claudeVoice"]:
-        CLAUDE.prewarm()   # Claude's window waits hidden in the background so "Hey Jarvis" is quick
     DISPLAY.show("idle")
 
     with sd.RawInputStream(samplerate=16000, blocksize=CHUNK, channels=1, dtype="int16",
