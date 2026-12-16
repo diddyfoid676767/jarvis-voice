@@ -50,11 +50,16 @@ DEFAULTS = {
                 "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
                 "Jarvis handles music, volume, showing pages or pictures on the TV, pausing the chat and laptop tasks by itself, outside this chat. "
                 "When I ask for any of those, just say 'On it.' or 'Of course.' and do not say you cannot do it. "
+                "If I ask for something you cannot do just by talking, meaning a job on this laptop (opening, finding, creating, "
+                "editing, moving or organising files or apps, settings, downloads, anything that needs the screen, or a long "
+                "multi-step computer job), do not try it and do not say you cannot: reply with exactly 'Passing that to the Claude app.' "
+                "and nothing else. Ordinary questions and chat you answer yourself as normal. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
     "endPhrases": ["goodbye for now", "end chat"],   # say this to close Claude's chat (fixed in the code, whatever the settings file says)
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
+    "autoHandOff": True,          # Claude says "Passing that to the Claude app" for laptop jobs and Jarvis sends it to the desktop app
     "laptopControl": True,        # "on the laptop, ..." hands tasks to Claude Code on this laptop (needs it installed + signed in)
     "controlMaxMinutes": 10,
     "spotifyInPanel": True,       # songs play in the dashboard's player panel (needs the Spotify keys set up); False = the Spotify app
@@ -1122,6 +1127,7 @@ class ClaudeVoice:
                         if cur[0] and not cur[0].startswith("You are Jarvis") and cur[0] != getattr(self, "_pics_done", "") \
                                 and now_t - user_changed_at > 1.0:
                             self._pics_done = cur[0]
+                            self._app_user = cur[0]
                             topic = show_topic(" " + cur[0].lower() + " ")
                             if re.search(r"\bgood ?bye for now\b", cur[0].lower()):
                                 log(f"Close phrase read from the chat ({cur[0][:60]!r})")
@@ -1133,6 +1139,15 @@ class ClaudeVoice:
                                 threading.Thread(target=self._show_pictures, args=(topic, cur[0][:140]), daemon=True).start()
                             else:
                                 threading.Thread(target=run_voice_command, args=(cur[0],), daemon=True).start()
+                        # Claude says it is passing a job on: send that request to the Claude desktop app by itself
+                        if cur[1] and re.search(r"passing that to the claude app", cur[1].lower()) \
+                                and getattr(self, "_app_user", "") and getattr(self, "_app_sent", "") != self._app_user:
+                            self._app_sent = self._app_user
+                            task = self._app_user.strip()
+                            if S.get("autoHandOff", True) and S.get("laptopControl", True) and task and not task.startswith("You are Jarvis"):
+                                log(f"Handing the request to the Claude app: {task[:100]!r}")
+                                if ASKAPP.start(task):
+                                    self.end_requested = True      # the voice chat steps aside while the app works
                         # What the TV shows: you talking (listening), Claude working (thinking), Claude talking (speaking)
                         if self.meter_ok:
                             speaking_now = now_t < self.speaking_until      # real sound from Claude's window
