@@ -6,7 +6,7 @@ $Repo   = "diddyfoid676767/jarvis-voice"
 $Branch = "main"
 $Dest   = "C:\Dashboard\jarvis"
 $Base   = "https://raw.githubusercontent.com/$Repo/$Branch/"
-$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1", "UPDATE-JARVIS-NOW.cmd", "COPY-JARVIS-LOG.cmd", "set-spotify.ps1", "SET-SPOTIFY.cmd", "SPOTIFY-LOGIN.cmd"
+$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1", "UPDATE-JARVIS-NOW.cmd", "COPY-JARVIS-LOG.cmd", "set-spotify.ps1", "SET-SPOTIFY.cmd", "SPOTIFY-LOGIN.cmd", "probe-claude-app.ps1", "PROBE-CLAUDE-APP.cmd"
 $Log    = Join-Path $Dest "update.log"
 function Log($m) { "$(Get-Date -Format s)  $m" | Add-Content -Path $Log }
 function Tell($m) { if ($Interactive) { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($m, "Jarvis update", "OK", "Information") } }
