@@ -6,7 +6,7 @@ $Repo   = "diddyfoid676767/jarvis-voice"
 $Branch = "main"
 $Dest   = "C:\Dashboard\jarvis"
 $Base   = "https://raw.githubusercontent.com/$Repo/$Branch/"
-$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1", "UPDATE-JARVIS-NOW.cmd", "COPY-JARVIS-LOG.cmd", "set-spotify.ps1", "SET-SPOTIFY.cmd"
+$Files  = "jarvis.py", "requirements.txt", "start-jarvis.cmd", "update-jarvis.ps1", "UPDATE-JARVIS-NOW.cmd", "COPY-JARVIS-LOG.cmd", "set-spotify.ps1", "SET-SPOTIFY.cmd", "SPOTIFY-LOGIN.cmd"
 $Log    = Join-Path $Dest "update.log"
 function Log($m) { "$(Get-Date -Format s)  $m" | Add-Content -Path $Log }
 function Tell($m) { if ($Interactive) { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($m, "Jarvis update", "OK", "Information") } }
@@ -32,6 +32,13 @@ function Ensure-NotesShortcut {
     if ((Test-Path $sp) -and -not (Test-Path $sl) -and -not (Test-Path (Join-Path $Dest "spotify-keys.json"))) {
       $l3 = (New-Object -ComObject WScript.Shell).CreateShortcut($sl)
       $l3.TargetPath = $sp; $l3.WindowStyle = 7; $l3.Save()
+    }
+    $lg = Join-Path $Dest "SPOTIFY-LOGIN.cmd"
+    $ll = Join-Path ([Environment]::GetFolderPath("Desktop")) "Jarvis Spotify sign-in.lnk"
+    $kf = Join-Path $Dest "spotify-keys.json"
+    if ((Test-Path $lg) -and -not (Test-Path $ll) -and (Test-Path $kf) -and -not ((Get-Content $kf -Raw) -match "refreshToken")) {
+      $l4 = (New-Object -ComObject WScript.Shell).CreateShortcut($ll)
+      $l4.TargetPath = $lg; $l4.Save()
     }
   } catch {}
 }

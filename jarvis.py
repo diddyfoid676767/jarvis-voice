@@ -209,6 +209,7 @@ class Display:
         self.latest = None
         self.wake = threading.Event()
         self.timers = []  # list of dicts {label, endsAt(datetime)}
+        self.panel_playing = False
         self.panel = {"id": int(time.time()), "kind": "none", "uri": "", "url": "", "title": "", "command": "close"}
         threading.Thread(target=self._sender, daemon=True).start()
 
@@ -230,7 +231,7 @@ class Display:
         with self.lock:
             self.panel = {"id": self.panel["id"] + 1, "kind": kind or self.panel.get("kind", "none"), "uri": uri, "url": url,
                           "title": title, "artist": artist, "art": art, "command": command}
-            if command == "open":
+            if command in ("open", "now"):
                 self.panel_playing = True
             elif command == "playpause":
                 self.panel_playing = not getattr(self, "panel_playing", False)
@@ -1031,7 +1032,8 @@ class ClaudeVoice:
                             start_url = page.url
                             DISPLAY.show("chat", mode="listening")
                             if DISPLAY.panel.get("kind") == "spotify" and getattr(DISPLAY, "panel_playing", False):
-                                DISPLAY.set_panel("playpause")      # music pauses while you talk to Claude
+                                if not (sp_signed_in() and sp_command("pause")):
+                                    DISPLAY.set_panel("playpause")      # music pauses while you talk to Claude
                         except Exception as e:
                             self.error = str(e)
                             if "has been closed" in str(e):
@@ -1753,6 +1755,11 @@ def play_spotify(query):
             uri = meta.get("uri")
         except Exception as e:
             log(f"Spotify lookup problem ({str(e)[:80]}); falling back to search")
+        if uri and sp_signed_in():
+            items = list(_SP_QUEUE["items"]) if _SP_QUEUE["items"] and _SP_QUEUE["items"][0].get("uri") == uri else [meta]
+            if sp_play(items):
+                return True
+            log("Spotify player isn't connected yet; using the simple player")
         if uri:
             if S.get("spotifyInPanel", True):
                 DISPLAY.set_panel("open", kind="spotify", uri=uri, title=meta.get("title") or query,
@@ -1773,6 +1780,235 @@ def play_spotify(query):
             return True
         except Exception:
             return False
+
+
+
+# ---- Spotify Premium control through the Web API (sign in once; the refresh token stays in spotify-keys.json on this laptop)
+SP_SCOPES = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state"
+SP_REDIRECT = "http://127.0.0.1:8888/callback"
+SP_DEVICE_NAME = "Jarvis Dashboard"       # the dashboard's own Spotify player registers under this name
+_SP = {"token": None, "exp": 0.0}
+
+
+def _sp_keys_path():
+    return os.path.join(HERE, "spotify-keys.json")
+
+
+def _sp_keys():
+    try:
+        return json.load(open(_sp_keys_path()))
+    except Exception:
+        return {}
+
+
+def _sp_save(k):
+    import subprocess
+    p = _sp_keys_path()
+    with open(p, "w", encoding="ascii") as f:
+        json.dump(k, f)
+    subprocess.run(["icacls", p, "/inheritance:r", "/grant:r", os.environ.get("USERNAME", "") + ":(R,W)"],
+                   capture_output=True, timeout=15, creationflags=0x08000000)
+
+
+def sp_signed_in():
+    return bool(_sp_keys().get("refreshToken"))
+
+
+def sp_access():
+    """A fresh access token for the signed-in Spotify account (None if not signed in)."""
+    if _SP["token"] and time.time() < _SP["exp"] - 120:
+        return _SP["token"]
+    k = _sp_keys()
+    if not k.get("refreshToken") or not k.get("clientId"):
+        return None
+    body = urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": k["refreshToken"], "client_id": k["clientId"]}).encode()
+    req = urllib.request.Request("https://accounts.spotify.com/api/token", data=body,
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    d = json.loads(secure_read(req).decode("utf-8-sig"))
+    _SP["token"], _SP["exp"] = d["access_token"], time.time() + int(d.get("expires_in", 3600))
+    if d.get("refresh_token") and d["refresh_token"] != k["refreshToken"]:
+        k["refreshToken"] = d["refresh_token"]
+        _sp_save(k)
+    return _SP["token"]
+
+
+def sp_api(method, path, params=None, body=None):
+    """Calls the Spotify Web API as you. Returns parsed JSON ({} when the answer is empty). Raises on errors."""
+    tok = sp_access()
+    if not tok:
+        raise RuntimeError("not signed in to Spotify")
+    url = "https://api.spotify.com/v1" + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    data = json.dumps(body).encode() if body is not None else (b"" if method in ("POST", "PUT") else None)
+    hdr = {"Authorization": "Bearer " + tok}
+    if body is not None:
+        hdr["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdr, method=method)
+    raw = secure_read(req)
+    return json.loads(raw.decode("utf-8-sig")) if raw and raw.strip() else {}
+
+
+def sp_device():
+    """The dashboard player's device id, if its page is open and connected."""
+    try:
+        for d in sp_api("GET", "/me/player/devices").get("devices", []):
+            if d.get("name") == SP_DEVICE_NAME:
+                return d.get("id")
+    except Exception as e:
+        log(f"Spotify devices problem: {str(e)[:100]}")
+    return None
+
+
+def sp_play(items):
+    """Plays a list of track metas (or one playlist/album/artist) on the dashboard player. True if it worked."""
+    dev = sp_device()
+    if not dev or not items:
+        return False
+    first = items[0]
+    ctx = first["uri"].split(":")[1] in ("playlist", "album", "artist")
+    body = {"context_uri": first["uri"]} if ctx else {"uris": [t["uri"] for t in items[:20]]}
+    try:
+        sp_api("PUT", "/me/player/play", {"device_id": dev}, body)
+    except Exception as e:
+        log(f"Spotify play problem: {str(e)[:120]}")
+        return False
+    DISPLAY.set_panel("now", kind="spotify", uri=first["uri"], title=first.get("title", ""), artist=first.get("artist", ""), art=first.get("art", ""))
+    log(f"Playing {first['uri']} through the Spotify Web API")
+    return True
+
+
+def sp_now_showing():
+    """After next/previous: tells the dashboard which song is playing now."""
+    time.sleep(1.2)
+    try:
+        d = sp_api("GET", "/me/player/currently-playing")
+        t = d.get("item") or {}
+        if t.get("uri"):
+            im = (t.get("album") or {}).get("images") or []
+            DISPLAY.set_panel("now", kind="spotify", uri=t["uri"], title=t.get("name", ""),
+                              artist=", ".join(a["name"] for a in t.get("artists", [])[:2]), art=im[0]["url"] if im else "")
+    except Exception as e:
+        log(f"Spotify now-playing problem: {str(e)[:100]}")
+
+
+def sp_command(kind, arg=None):
+    """next / prev / pause / play / volup / voldown / volume N / queue <query>. Returns True if done through the API."""
+    if not sp_signed_in():
+        return False
+    try:
+        dev = sp_device()
+        if not dev:
+            return False
+        if kind in ("next", "prev"):
+            sp_api("POST", "/me/player/" + ("next" if kind == "next" else "previous"), {"device_id": dev})
+            threading.Thread(target=sp_now_showing, daemon=True).start()
+        elif kind in ("pause", "play"):
+            sp_api("PUT", "/me/player/" + kind, {"device_id": dev})
+            DISPLAY.set_panel("now", kind="spotify", uri=DISPLAY.panel.get("uri", ""), title=DISPLAY.panel.get("title", ""),
+                              artist=DISPLAY.panel.get("artist", ""), art=DISPLAY.panel.get("art", ""))
+            DISPLAY.panel_playing = (kind == "play")
+        elif kind in ("volup", "voldown", "volume"):
+            if kind == "volume":
+                vol = int(arg)
+            else:
+                cur = [d for d in sp_api("GET", "/me/player/devices").get("devices", []) if d.get("id") == dev]
+                vol = int((cur[0].get("volume_percent") if cur and cur[0].get("volume_percent") is not None else 50)) + (15 if kind == "volup" else -15)
+            vol = max(0, min(100, vol))
+            sp_api("PUT", "/me/player/volume", {"volume_percent": vol, "device_id": dev})
+            log(f"Spotify volume {vol}%")
+        elif kind == "queue":
+            m = _spotify_find(arg)
+            if not m:
+                return False
+            sp_api("POST", "/me/player/queue", {"uri": m["uri"], "device_id": dev})
+            log(f"Added {m['uri']} to the Spotify queue")
+        else:
+            return False
+        return True
+    except Exception as e:
+        log(f"Spotify control problem ({kind}): {str(e)[:120]}")
+        return False
+
+
+def spotify_login():
+    """One-time sign-in (PKCE, no secret needed): opens the Spotify page in your browser, catches the answer on this laptop."""
+    import base64, hashlib, secrets, webbrowser
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    k = _sp_keys()
+    if not k.get("clientId"):
+        # first run: the id may still be in the older plain file
+        alt = os.path.join(os.path.dirname(HERE), "spotify-key.txt")
+        try:
+            ln = [x.strip() for x in open(alt, encoding="utf-8-sig").read().splitlines() if x.strip()]
+            k = {"clientId": ln[0], "clientSecret": ln[1] if len(ln) > 1 else ""}
+        except Exception:
+            print("No Spotify keys found. Run SET-SPOTIFY first."); return 1
+    verifier = secrets.token_urlsafe(64)[:100]
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    state = secrets.token_urlsafe(12)
+    got = {}
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if q.get("state", [""])[0] == state and q.get("code"):
+                got["code"] = q["code"][0]
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+            self.wfile.write(b"<h2>Jarvis is connected to Spotify. You can close this tab.</h2>" if got.get("code")
+                             else b"<h2>That didn't work. Close this tab and try again.</h2>")
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 8888), H)
+    srv.timeout = 240
+    url = "https://accounts.spotify.com/authorize?" + urllib.parse.urlencode(
+        {"client_id": k["clientId"], "response_type": "code", "redirect_uri": SP_REDIRECT, "scope": SP_SCOPES,
+         "state": state, "code_challenge_method": "S256", "code_challenge": challenge})
+    webbrowser.open(url)
+    print("Opened Spotify in your browser. Click Agree there...")
+    t0 = time.time()
+    while "code" not in got and time.time() - t0 < 240:
+        srv.handle_request()
+    if "code" not in got:
+        print("No answer from Spotify. Try again."); return 1
+    body = urllib.parse.urlencode({"grant_type": "authorization_code", "code": got["code"], "redirect_uri": SP_REDIRECT,
+                                   "client_id": k["clientId"], "code_verifier": verifier}).encode()
+    req = urllib.request.Request("https://accounts.spotify.com/api/token", data=body,
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    d = json.loads(secure_read(req).decode("utf-8-sig"))
+    k["refreshToken"] = d["refresh_token"]
+    _sp_save(k)
+    print("Done. Spotify is connected. You can close this window.")
+    return 0
+
+
+def sp_token_server():
+    """Gives the dashboard's Spotify player a short-lived access token. Listens on this laptop only (127.0.0.1)."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            origin = self.headers.get("Origin", "")
+            ok = origin in ("", "null") or origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1")
+            body, code = b"{}", 403
+            if ok and self.path.split("?")[0] == "/token":
+                try:
+                    tok = sp_access()
+                    if tok:
+                        body, code = json.dumps({"access_token": tok, "expires_in": max(60, int(_SP["exp"] - time.time()))}).encode(), 200
+                    else:
+                        body, code = b'{"error":"not signed in"}', 404
+                except Exception:
+                    body, code = b'{"error":"token problem"}', 500
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store")
+            if ok and origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+            self.end_headers(); self.wfile.write(body)
+        def log_message(self, *a):
+            pass
+    try:
+        HTTPServer(("127.0.0.1", 8798), H).serve_forever()
+    except Exception as e:
+        log(f"Spotify token server problem: {e!r}")
 
 
 def spotify_step(delta):
@@ -1920,8 +2156,18 @@ def run_voice_command(said):
     if DISPLAY.panel.get("kind") != "none" and re.search(r"\b(?:full ?screen|big player|maximi[sz]e) (?:the )?(?:player|music|view)\b|\b(?:go|make it) full ?screen\b", t):
         DISPLAY.set_panel("full")
         return "full"
+    mq = re.search(r"\b(?:add|put|queue)\s+(.+?)\s+(?:to|in|on)\s+(?:the\s+)?(?:queue|up next)\b", t)
+    if mq and sp_signed_in():
+        return "queue" if sp_command("queue", mq.group(1).strip()) else None
+    mv = re.search(r"\b(?:set|turn|put)\s+(?:the\s+)?(?:volume|music|sound)\s+(?:up\s+)?to\s+(\d{1,3})\b|\bvolume\s+(?:to\s+)?(\d{1,3})\b", t)
+    if mv and sp_signed_in() and sp_command("volume", mv.group(1) or mv.group(2)):
+        return "volume"
     for pat, key, n in MEDIA_RE:
         if re.search(pat, t):
+            if sp_signed_in() and key in ("next", "prev", "volup", "voldown", "playpause") and DISPLAY.panel.get("kind") == "spotify":
+                kind = {"playpause": ("pause" if getattr(DISPLAY, "panel_playing", False) else "play")}.get(key, key)
+                if sp_command(kind):
+                    return key
             if DISPLAY.panel.get("kind") == "spotify" and DISPLAY.panel.get("command") != "close" and key in ("playpause", "next", "prev"):
                 if key == "playpause":
                     DISPLAY.set_panel(key)
@@ -2131,6 +2377,7 @@ def main():
     threading.Thread(target=timer_watcher, daemon=True).start()
     threading.Thread(target=schedule_watcher, daemon=True).start()
     threading.Thread(target=busy_marker, daemon=True).start()
+    threading.Thread(target=sp_token_server, daemon=True).start()
     threading.Thread(target=update_watcher, daemon=True).start()
     DISPLAY.show("idle")
 
@@ -2319,6 +2566,8 @@ def only_one_jarvis():
 
 
 if __name__ == "__main__":
+    if "--spotify-login" in sys.argv:
+        sys.exit(spotify_login())
     if "--test" not in sys.argv and not only_one_jarvis():
         log("Another Jarvis is already running, so this copy is closing.")
         sys.exit(0)
