@@ -786,6 +786,11 @@ class ClaudeVoice:
     def active(self):
         return self.state == "open"
 
+    def history_text(self):
+        """The last few lines of the voice chat (so the Claude app knows what you were just talking about)."""
+        lines = [f"{who}: {clean_reply(t) if who == 'Jarvis' else t}" for who, t in getattr(self, "history", [])[:-1]]
+        return "\n".join(lines)[-1500:]
+
 
     def _launch_chrome(self):
         import subprocess
@@ -1051,6 +1056,7 @@ class ClaudeVoice:
                                 raise RuntimeError("Couldn't find Claude's voice button")
                             self.state = "open"
                             self.end_requested = False
+                            self.history = []
                             self._pics_done = ""      # so the same command said in a new chat still works
                             self.closing = False
                             self.opened_at = time.time()
@@ -1119,7 +1125,14 @@ class ClaudeVoice:
                         now_t = time.time()
                         if cur != shown and cur[1]:
                             self.last_activity = now_t + len(cur[1]) / 14.0   # allow time for it to be spoken aloud
-                        if cur[0] != shown[0]: user_changed_at = now_t
+                        if cur[0] != shown[0]:
+                            user_changed_at = now_t
+                            hist = getattr(self, "history", [])
+                            if shown[1] and (not hist or hist[-1] != ("Jarvis", shown[1])):
+                                hist.append(("Jarvis", shown[1]))
+                            if cur[0] and not cur[0].startswith("You are Jarvis"):
+                                hist.append(("Eli", cur[0]))
+                            self.history = hist[-8:]
                         if cur[1] != shown[1]: ai_changed_at = now_t
                         if cur[1] and not shown[1] and r.get("dbg"):
                             log("Reply layout (for tidy-up): " + " || ".join(r["dbg"])[:1500])
@@ -2283,11 +2296,11 @@ class AskApp:
         except Exception as e:
             return {"ok": False, "detail": f"uia problem: {str(e)[:80]}", "names": []}
 
-    def start(self, task):
+    def start(self, task, context=""):
         if self.active:
             return False
         self.active = True
-        threading.Thread(target=self._run, args=(task,), daemon=True).start()
+        threading.Thread(target=self._run, args=(task, context), daemon=True).start()
         return True
 
     def _fail(self, why):
@@ -2298,11 +2311,14 @@ class AskApp:
         except Exception:
             pass
 
-    def _run(self, task):
+    def _run(self, task, context=""):
         import subprocess
         try:
             msg = ("Please do this by controlling my computer with computer use (open the apps you need and ask to use them; I will allow them): "
-                   + task)[:3000]
+                   + task)
+            if context.strip():
+                msg += "\n\nFor context, this is what I was just saying to my voice assistant (use it only if it helps):\n" + context.strip()
+            msg = msg[:4000]
             had = self._find_window() is not None
             # 1) preferred: Claude's own link opens a NEW chat with the request already typed in (no clicking around)
             link = "claude://claude.ai/new?q=" + urllib.parse.quote(msg, safe="")
@@ -2351,10 +2367,18 @@ class AskApp:
                                env=dict(os.environ, JARVIS_MSG=msg), timeout=15, creationflags=0x08000000)
                 self._keys(0x11, 0x56)                      # Ctrl+V into the (verified) chat box
                 time.sleep(0.6)
-            self._keys(0x0D)                                # Enter: send
-            time.sleep(1.5)
-            after = self._uia(h, "composer")
-            if after.get("ok") and str(after.get("value") or "").strip() and want in " ".join(str(after.get("value")).lower().split()):
+            stuck = True
+            for attempt in (1, 2):
+                self._keys(0x0D)                            # Enter: send
+                time.sleep(2.0)
+                after = self._uia(h, "composer")
+                left = " ".join(str(after.get("value") or "").lower().split())
+                if not (after.get("ok") and left and want in left):
+                    stuck = False                           # box is empty (or unreadable): it went
+                    break
+                log(f"Ask the Claude app: still in the box after Enter (try {attempt})")
+                self._front(h); time.sleep(0.5)
+            if stuck:
                 return self._fail("the request is still sitting in the box, it wasn't sent")
             log(f"Ask the Claude app: sent {task[:100]!r}")
             self.until = time.time() + 60 * float(S.get("controlMaxMinutes", 10))
@@ -2417,7 +2441,7 @@ def route_request(said, voice_chat):
         if task and not task.startswith("You are Jarvis") and getattr(voice_chat, "_app_sent", "") != task:
             voice_chat._app_sent = task
             log(f"Looks like a laptop job, handing it to the Claude app: {task[:100]!r}")
-            if ASKAPP.start(task):
+            if ASKAPP.start(task, voice_chat.history_text()):
                 voice_chat.end_requested = True
 
 
@@ -2430,7 +2454,7 @@ def run_voice_command(said):
         return "stop"
     ma = re.search(ASKAPP_RE, t)
     if ma and S.get("laptopControl", True):
-        return "askapp" if ASKAPP.start((ma.group(1) or ma.group(2)).strip()) else None
+        return "askapp" if ASKAPP.start((ma.group(1) or ma.group(2)).strip(), CLAUDE.history_text()) else None
     m = re.search(CONTROL_RE, t)
     if m and S.get("laptopControl", True):
         return "control" if CONTROL.start(m.group(1).strip()) else None
