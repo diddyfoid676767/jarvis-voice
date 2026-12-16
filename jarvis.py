@@ -52,7 +52,7 @@ DEFAULTS = {
                 "When I ask for any of those, just say 'On it.' or 'Of course.' and do not say you cannot do it. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
-    "endPhrases": ["goodbye for now"],   # say this to close Claude's chat (fixed in the code, whatever the settings file says)
+    "endPhrases": ["goodbye for now", "end chat"],   # say this to close Claude's chat (fixed in the code, whatever the settings file says)
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "laptopControl": True,        # "on the laptop, ..." hands tasks to Claude Code on this laptop (needs it installed + signed in)
@@ -2098,7 +2098,7 @@ def main():
                     seen_open = CLAUDE.opened_at
                     last_sound = now_t
                     try:
-                        end_rec = vosk.KaldiRecognizer(stt_model, 16000, json.dumps(["goodbye for now", "[unk]"]))
+                        end_rec = vosk.KaldiRecognizer(stt_model, 16000, json.dumps(["goodbye for now", "end chat", "[unk]"]))
                     except Exception as e:
                         end_rec = None
                         log(f"Close-phrase listener problem: {e!r}")
@@ -2109,7 +2109,7 @@ def main():
                         # the close phrase, so "stop chat" in the middle of a sentence doesn't end the conversation.
                         if end_rec.AcceptWaveform(data):
                             heard_txt = json.loads(end_rec.Result()).get("text", "")
-                            said_end = " ".join(heard_txt.replace("[unk]", " ").split()) == "goodbye for now"
+                            said_end = " ".join(heard_txt.replace("[unk]", " ").split()) in ("goodbye for now", "end chat")
                     except Exception:
                         pass
                 if getattr(CLAUDE, "pause_requested", False):
