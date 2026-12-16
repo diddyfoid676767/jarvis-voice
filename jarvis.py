@@ -2243,7 +2243,7 @@ class AskApp:
             time.sleep(0.8)
             self._keys(0x11, 0x10, 0x4F)                    # Ctrl+Shift+O: new chat
             time.sleep(1.5)
-            msg = "Use computer use to do this for me on this laptop: " + task
+            msg = ("Please do this by controlling my computer with computer use (open the apps you need and ask to use them; I will allow them): " + task)
             subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JARVIS_MSG"],
                            env=dict(os.environ, JARVIS_MSG=msg), timeout=15, creationflags=0x08000000)
             self._front(h)
