@@ -14,7 +14,30 @@ try {
   if ($ok -ne "OK") { exit 0 }
   $procs | ForEach-Object { try { Stop-Process -Id $_.Id -Force } catch {} }
   Start-Sleep -Seconds 3
-  Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port"
+  # Store (MSIX) apps can't be started from their .exe by hand: ask Windows to activate the app and pass the flag along
+  Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+[ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IApplicationActivationManager {
+  int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, [MarshalAs(UnmanagedType.LPWStr)] string arguments, int options, out uint processId);
+  int ActivateForFile(string a, IntPtr b, string c, out uint d);
+  int ActivateForProtocol(string a, IntPtr b, out uint d);
+}
+[ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] public class ApplicationActivationManager { }
+"@
+  $aumid = (Get-StartApps | Where-Object { $_.Name -eq "Claude" } | Select-Object -First 1).AppID
+  Say "App id: $aumid"
+  $started = $false
+  if ($aumid) {
+    try {
+      $mgr = New-Object ApplicationActivationManager
+      [uint32]$apid = 0
+      $hr = ([IApplicationActivationManager]$mgr).ActivateApplication($aumid, "--remote-debugging-port=$Port", 0, [ref]$apid)
+      Say "Activated through Windows (result $hr)"
+      $started = $true
+    } catch { Say ("Windows activation problem: " + $_.Exception.Message) }
+  }
+  if (-not $started) { try { Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port"; $started = $true } catch { Say ("Direct start problem: " + $_.Exception.Message) } }
   $res = $null
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 1
@@ -26,7 +49,7 @@ try {
     [void][Windows.Forms.MessageBox]::Show("Good news: the Claude app can be driven. Tell Jarvis's chat: 'the test worked'.", $Title)
   } else {
     Say "RESULT: DOES NOT WORK. The app didn't open the test door."
-    Start-Process -FilePath $exe
+    if ($aumid) { Start-Process "shell:AppsFolder\$aumid" } else { try { Start-Process -FilePath $exe } catch {} }
     [void][Windows.Forms.MessageBox]::Show("The Claude app didn't open the test door, so Jarvis can't drive it that way. I've reopened it normally. Tell Jarvis's chat: 'the test failed'.", $Title)
   }
 } catch { Say ("Problem: " + $_.Exception.Message); [void][Windows.Forms.MessageBox]::Show("Something went wrong: " + $_.Exception.Message, $Title) }
