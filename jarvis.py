@@ -1135,10 +1135,10 @@ class ClaudeVoice:
                             elif re.search(PAUSE_RE, cur[0].lower()):
                                 log(f"Pause requested ({cur[0][:60]!r})")
                                 self.pause_requested = True
-                            elif topic:
+                            elif topic and not is_action_request(cur[0]):
                                 threading.Thread(target=self._show_pictures, args=(topic, cur[0][:140]), daemon=True).start()
                             else:
-                                threading.Thread(target=run_voice_command, args=(cur[0],), daemon=True).start()
+                                threading.Thread(target=route_request, args=(cur[0], self), daemon=True).start()
                         # Claude says it is passing a job on: send that request to the Claude desktop app by itself
                         if cur[1] and re.search(r"passing that to the claude app", cur[1].lower()) \
                                 and getattr(self, "_app_user", "") and getattr(self, "_app_sent", "") != self._app_user:
@@ -2296,6 +2296,36 @@ class AskApp:
 
 
 ASKAPP = AskApp()
+
+
+ACTION_RE = (r"^(?:hey jarvis[, ]+|jarvis[, ]+)?(?:please[, ]+)?(?:(?:can|could|would) you (?:please )?|i (?:want|need) you to |i'd like you to )?"
+             r"(?:open|launch|start up|find|look for|search (?:my|the) (?:computer|laptop|files|documents|downloads)|create|make (?:a|me a) (?:folder|file|document|shortcut)|"
+             r"rename|move|copy|delete|organi[sz]e|tidy|clean up|download|install|set up|take a screenshot|navigate|edit|"
+             r"minimi[sz]e|maximi[sz]e|turn (?:on|off)|change (?:my )?(?:settings|wallpaper|background))\b")
+
+
+def is_action_request(text):
+    """True if it sounds like 'do something on the laptop' (open, find, create, tidy ...), not a question or a picture request."""
+    t = " ".join(re.sub(r"[^\w\s'+.:/-]", " ", text.lower()).split())
+    if re.search(r"\b(?:pictures?|photos?|images?|pics?) (?:of|for)\b", t):
+        return False
+    return bool(re.match(ACTION_RE, t))
+
+
+def route_request(said, voice_chat):
+    """Fixed commands first (music, TV, pause...). If none matched and it sounds like a laptop job, send it to the Claude app."""
+    try:
+        label = run_voice_command(said)
+    except Exception as e:
+        log(f"Voice command problem: {e!r}")
+        label = None
+    if label is None and S.get("autoHandOff", True) and S.get("laptopControl", True) and is_action_request(said):
+        task = said.strip()
+        if task and not task.startswith("You are Jarvis") and getattr(voice_chat, "_app_sent", "") != task:
+            voice_chat._app_sent = task
+            log(f"Looks like a laptop job, handing it to the Claude app: {task[:100]!r}")
+            if ASKAPP.start(task):
+                voice_chat.end_requested = True
 
 
 def run_voice_command(said):
