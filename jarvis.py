@@ -705,6 +705,15 @@ def _win_tidy(hide_claude=True, refocus=True):
         from ctypes import wintypes
         u = ctypes.windll.user32
         found = {"dash": None, "claude": []}
+        # only windows that belong to Jarvis's own Chrome (profile jarvis-chrome): never the Claude desktop app
+        mine = set()
+        try:
+            import psutil
+            for p in psutil.process_iter(["name", "cmdline"]):
+                if (p.info["name"] or "").lower() == "chrome.exe" and "jarvis-chrome" in " ".join(p.info["cmdline"] or []):
+                    mine.add(p.pid)
+        except Exception:
+            pass
         def cb(h, _):
             if not u.IsWindowVisible(h) and not u.IsIconic(h):
                 return True
@@ -716,7 +725,10 @@ def _win_tidy(hide_claude=True, refocus=True):
             if "Bedroom TV dashboard" in t:
                 found["dash"] = h
             elif t.startswith("Claude") or t.endswith("- Claude"):
-                found["claude"].append(h)
+                pid = wintypes.DWORD(0)
+                u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                if pid.value in mine:
+                    found["claude"].append(h)
             return True
         u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(cb), 0)
         if hide_claude:
