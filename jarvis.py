@@ -2146,13 +2146,145 @@ class Control:
 CONTROL = Control()
 
 
+
+# ---- "ask the Claude app to ...": brings the Claude desktop app forward, starts a new chat and sends it the request, so the
+# app's own computer use does the work (permission prompts are answered by you or your own helper; Jarvis never answers them)
+ASKAPP_RE = (r"\b(?:ask|tell|get)\s+(?:the\s+)?claude(?:\s+(?:app|desktop(?:\s+app)?))?\s+(?:to\s+)?(.{4,})$"
+             r"|\buse\s+(?:the\s+)?(?:computer|screen)\s+control\s+(?:to\s+)?(.{4,})$")
+
+
+class AskApp:
+    def __init__(self):
+        self.active = False
+        self.aumid = None
+        self.until = 0.0
+
+    def _find_window(self):
+        import ctypes
+        from ctypes import wintypes
+        import psutil
+        u = ctypes.windll.user32
+        hit = []
+        def cb(h, _):
+            if not u.IsWindowVisible(h):
+                return True
+            n = u.GetWindowTextLengthW(h)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1); u.GetWindowTextW(h, buf, n + 1)
+            if buf.value.strip() == "Claude":
+                pid = wintypes.DWORD(0); u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                try:
+                    if psutil.Process(pid.value).name().lower() == "claude.exe":
+                        hit.append(h)
+                except Exception:
+                    pass
+            return True
+        u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(cb), 0)
+        return hit[0] if hit else None
+
+    def _front(self, h):
+        import ctypes
+        u = ctypes.windll.user32
+        u.ShowWindow(h, 9)                                   # restore if minimised
+        u.keybd_event(0x12, 0, 0, 0); u.keybd_event(0x12, 0, 2, 0)   # lets Windows allow the focus switch
+        u.SetForegroundWindow(h)
+
+    def _keys(self, *vks):
+        import ctypes
+        u = ctypes.windll.user32
+        for v in vks:
+            u.keybd_event(v, 0, 0, 0)
+        for v in reversed(vks):
+            u.keybd_event(v, 0, 2, 0)
+        time.sleep(0.15)
+
+    def start(self, task):
+        if self.active:
+            return False
+        self.active = True
+        threading.Thread(target=self._run, args=(task,), daemon=True).start()
+        return True
+
+    def _run(self, task):
+        import subprocess
+        try:
+            if not self.aumid:
+                out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                      "(Get-StartApps | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1).AppID"],
+                                     capture_output=True, text=True, timeout=30, creationflags=0x08000000).stdout.strip()
+                self.aumid = out or None
+            if not self.aumid:
+                log("Ask the Claude app: couldn't find the Claude desktop app")
+                DISPLAY.show("answer", title="Claude app", text="I couldn't find the Claude desktop app.", icon="⚠️", seconds=10)
+                return
+            h = self._find_window()
+            if not h:
+                subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + self.aumid])
+                for _ in range(40):
+                    time.sleep(0.5)
+                    h = self._find_window()
+                    if h:
+                        break
+                time.sleep(2.0)
+            if not h:
+                log("Ask the Claude app: its window never appeared")
+                DISPLAY.show("answer", title="Claude app", text="The Claude app didn't open.", icon="⚠️", seconds=10)
+                return
+            self._front(h)
+            time.sleep(0.8)
+            self._keys(0x11, 0x10, 0x4F)                    # Ctrl+Shift+O: new chat
+            time.sleep(1.5)
+            msg = "Use computer use to do this for me on this laptop: " + task
+            subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JARVIS_MSG"],
+                           env=dict(os.environ, JARVIS_MSG=msg), timeout=15, creationflags=0x08000000)
+            self._front(h)
+            self._keys(0x11, 0x56)                          # Ctrl+V
+            time.sleep(0.5)
+            self._keys(0x0D)                                # Enter
+            log(f"Ask the Claude app: sent {task[:100]!r}")
+            self.until = time.time() + 60 * float(S.get("controlMaxMinutes", 10))
+            DISPLAY.show("answer", heard=task[:140], title="Claude app", text="Claude is working on it. Say \"stop\" to cancel.",
+                         icon="🖥️", seconds=600, control="Claude app: " + task[:100])
+            while self.active and time.time() < self.until:
+                time.sleep(1)
+        except Exception as e:
+            log(f"Ask the Claude app problem: {e!r}")
+        finally:
+            was = self.active
+            self.active = False
+            if was:
+                DISPLAY.show("idle")
+
+    def stop(self):
+        if not self.active:
+            return
+        self.active = False
+        try:
+            h = self._find_window()
+            if h:
+                self._front(h)
+                time.sleep(0.3)
+                self._keys(0x1B); self._keys(0x1B)          # Esc stops the app's screen control
+        except Exception:
+            pass
+        log("Claude app task stopped by voice")
+        DISPLAY.show("idle")
+
+
+ASKAPP = AskApp()
+
+
 def run_voice_command(said):
     """Returns a short label if 'said' was a laptop/TV command that was carried out, else None."""
     t = " " + re.sub(r"[^\w\s+'.:/-]", " ", said.lower()) + " "
     t = " ".join(t.split())
-    if CONTROL.running and re.search(STOP_RE, t):
-        CONTROL.stop()
+    if (CONTROL.running or ASKAPP.active) and re.search(STOP_RE, t):
+        CONTROL.stop(); ASKAPP.stop()
         return "stop"
+    ma = re.search(ASKAPP_RE, t)
+    if ma and S.get("laptopControl", True):
+        return "askapp" if ASKAPP.start((ma.group(1) or ma.group(2)).strip()) else None
     m = re.search(CONTROL_RE, t)
     if m and S.get("laptopControl", True):
         return "control" if CONTROL.start(m.group(1).strip()) else None
