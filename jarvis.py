@@ -50,16 +50,13 @@ DEFAULTS = {
                 "Search the web for anything current. For study help, explain simply first and guide rather than just giving answers. "
                 "Jarvis handles music, volume, showing pages or pictures on the TV, pausing the chat and laptop tasks by itself, outside this chat. "
                 "When I ask for any of those, just say 'On it.' or 'Of course.' and do not say you cannot do it. "
-                "If I ask for something you cannot do just by talking, meaning a job on this laptop (opening, finding, creating, "
-                "editing, moving or organising files or apps, settings, downloads, anything that needs the screen, or a long "
-                "multi-step computer job), do not try it and do not say you cannot: reply with exactly 'Passing that to the Claude app.' "
-                "and nothing else. Ordinary questions and chat you answer yourself as normal. "
                 "Reply to this message with just: At your service."),
     "newThreadEachTime": False,   # only for project pages that have a "+" new-thread button (voice mode isn't available inside threads)
     "endPhrases": ["goodbye for now", "end chat"],   # say this to close Claude's chat (fixed in the code, whatever the settings file says)
     "claudeIdleSeconds": 150,      # the chat ends by itself after this much quiet (nobody talking)
     "claudeGraceSeconds": 25,     # but never in the first moments after it opens
     "picturesEnabled": False,     # Jarvis's own picture search is off; pictures and "show me" jobs go to the Claude app
+    "claudeJudgesHandOff": False, # off: only requests that start like a laptop job (open, find, create ...) go to the Claude app
     "autoHandOff": True,          # Claude says "Passing that to the Claude app" for laptop jobs and Jarvis sends it to the desktop app
     "laptopControl": True,        # "on the laptop, ..." hands tasks to Claude Code on this laptop (needs it installed + signed in)
     "controlMaxMinutes": 10,
@@ -1150,7 +1147,7 @@ class ClaudeVoice:
                                 and getattr(self, "_app_user", "") and getattr(self, "_app_sent", "") != self._app_user:
                             self._app_sent = self._app_user
                             task = self._app_user.strip()
-                            if S.get("autoHandOff", True) and S.get("laptopControl", True) and task and not task.startswith("You are Jarvis"):
+                            if S.get("claudeJudgesHandOff", False) and S.get("laptopControl", True) and task and not task.startswith("You are Jarvis"):
                                 log(f"Handing the request to the Claude app: {task[:100]!r}")
                                 if ASKAPP.start(task):
                                     self.end_requested = True      # the voice chat steps aside while the app works
@@ -2200,7 +2197,8 @@ if ($Action -eq "newchat") {
   foreach ($e in $els) {
     $n = [string]$e.Current.Name
     if ($n.Length -gt 0 -and $out.names.Count -lt 40) { $out.names += $n.Substring(0, [Math]::Min(30, $n.Length)) }
-    if (-not $hit -and $n -match '^\s*(New chat|New session|New conversation|New task)\s*$') { $hit = $e }
+    if ($n -match '^\s*(New chat|New session|New conversation|New task)\s*$') { if (-not $hit -or $hit.Current.Name -eq 'New') { $hit = $e } }
+    elseif (-not $hit -and $n -match '^\s*New\s*$') { $hit = $e }
   }
   if ($hit) {
     try { ($hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke(); $out.ok = $true; $out.detail = "invoked: " + $hit.Current.Name }
@@ -2209,13 +2207,20 @@ if ($Action -eq "newchat") {
 }
 elseif ($Action -eq "composer") {
   $els = Find-All @($CT::Edit, $CT::Document)
-  $best = $null
-  foreach ($e in $els) { if (-not $e.Current.IsOffscreen) { $best = $e } }
+  $best = $null; $pref = $null
+  foreach ($e in $els) {
+    if ($e.Current.IsOffscreen) { continue }
+    $nm = [string]$e.Current.Name
+    if ($nm -match 'search|filter|rename|find') { continue }
+    $best = $e
+    if ($nm -match 'prompt|message|reply|write|ask|talk|chat') { $pref = $e }
+  }
+  if ($pref) { $best = $pref }
   if ($best) {
     try { $best.SetFocus() } catch {}
     $val = ""
     try { $val = ($best.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value } catch {}
-    $out.ok = $true; $out.detail = "empty=" + ([string]::IsNullOrWhiteSpace($val)) + " name=" + $best.Current.Name
+    $out.ok = $true; $out.value = $val; $out.detail = "empty=" + ([string]::IsNullOrWhiteSpace($val)) + " name=" + $best.Current.Name
   } else { $out.detail = "no input box seen" }
 }
 $out | ConvertTo-Json -Compress
@@ -2285,53 +2290,72 @@ class AskApp:
         threading.Thread(target=self._run, args=(task,), daemon=True).start()
         return True
 
+    def _fail(self, why):
+        log(f"Ask the Claude app: FAILED - {why}")
+        DISPLAY.show("answer", title="Claude app", text="I couldn't hand that to the Claude app (" + why + "). Nothing was sent.", icon="⚠️", seconds=15, control="")
+        try:
+            VOICE.say("Sorry, I couldn't hand that to the Claude app.")
+        except Exception:
+            pass
+
     def _run(self, task):
         import subprocess
         try:
-            if not self.aumid:
-                out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                      "(Get-StartApps | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1).AppID"],
-                                     capture_output=True, text=True, timeout=30, creationflags=0x08000000).stdout.strip()
-                self.aumid = out or None
-            if not self.aumid:
-                log("Ask the Claude app: couldn't find the Claude desktop app")
-                DISPLAY.show("answer", title="Claude app", text="I couldn't find the Claude desktop app.", icon="⚠️", seconds=10)
-                return
-            h = self._find_window()
+            msg = ("Please do this by controlling my computer with computer use (open the apps you need and ask to use them; I will allow them): "
+                   + task)[:3000]
+            had = self._find_window() is not None
+            # 1) preferred: Claude's own link opens a NEW chat with the request already typed in (no clicking around)
+            link = "claude://claude.ai/new?q=" + urllib.parse.quote(msg, safe="")
+            opened = False
+            try:
+                os.startfile(link)
+                opened = True
+                log(f"Ask the Claude app: opened a new chat with the request ({len(msg)} characters)")
+            except Exception as e:
+                log(f"Ask the Claude app: the claude:// link didn't open ({str(e)[:80]}); using the button instead")
+            h = None
+            for _ in range(60 if not had else 20):
+                time.sleep(0.5)
+                h = self._find_window()
+                if h:
+                    break
             if not h:
-                subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + self.aumid])
-                for _ in range(40):
-                    time.sleep(0.5)
-                    h = self._find_window()
-                    if h:
-                        break
+                return self._fail("the app window didn't appear")
+            time.sleep(1.0 if had else 4.0)
+            if not opened:
+                # 2) fallback: click the app's "New" button, then paste
+                self._front(h); time.sleep(0.6)
+                r = self._uia(h, "newchat")
+                log(f"Ask the Claude app: new chat via the button: {r.get('detail')}")
+                if not r.get("ok"):
+                    log(f"Ask the Claude app: buttons seen: {r.get('names')}")
+                    return self._fail("couldn't find the New chat button")
                 time.sleep(2.0)
-            if not h:
-                log("Ask the Claude app: its window never appeared")
-                DISPLAY.show("answer", title="Claude app", text="The Claude app didn't open.", icon="⚠️", seconds=10)
-                return
             self._front(h)
-            time.sleep(0.8)
-            r = self._uia(h, "newchat")
-            log(f"Ask the Claude app: new chat via the button: {r.get('detail')}")
-            if not r.get("ok"):
-                log(f"Ask the Claude app: buttons seen: {r.get('names')}")
-                self._keys(0x11, 0x10, 0x4F)                # fallback: Ctrl+Shift+O (new chat)
-            time.sleep(2.0)
+            time.sleep(0.6)
             c = self._uia(h, "composer")
             log(f"Ask the Claude app: input box: {c.get('detail')}")
-            if not c.get("ok") or "empty=False" in str(c.get("detail")):
-                log("Ask the Claude app: not on an empty new chat, so nothing was sent")
-                DISPLAY.show("answer", title="Claude app", text="I couldn't open a fresh chat in the Claude app, so I didn't send it.",
-                             icon="⚠️", seconds=12)
-                return
-            msg = ("Please do this by controlling my computer with computer use (open the apps you need and ask to use them; I will allow them): " + task)
-            subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JARVIS_MSG"],
-                           env=dict(os.environ, JARVIS_MSG=msg), timeout=15, creationflags=0x08000000)
-            self._front(h)
-            self._keys(0x11, 0x56)                          # Ctrl+V
-            time.sleep(0.5)
-            self._keys(0x0D)                                # Enter
+            val = str(c.get("value") or "")
+            if not c.get("ok") and not opened:
+                return self._fail("couldn't find the chat input box")
+            if not c.get("ok"):
+                log("Ask the Claude app: couldn't read the input box (the app doesn't show it to Windows yet); the link already filled it in, so pressing Enter")
+            want = task.strip()[:25].lower()
+            if opened:
+                if val.strip() and want not in " ".join(val.lower().split()):
+                    return self._fail("the new chat didn't have your request in it")
+            else:
+                if val.strip():
+                    return self._fail("the input box wasn't empty")
+                subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JARVIS_MSG"],
+                               env=dict(os.environ, JARVIS_MSG=msg), timeout=15, creationflags=0x08000000)
+                self._keys(0x11, 0x56)                      # Ctrl+V into the (verified) chat box
+                time.sleep(0.6)
+            self._keys(0x0D)                                # Enter: send
+            time.sleep(1.5)
+            after = self._uia(h, "composer")
+            if after.get("ok") and str(after.get("value") or "").strip() and want in " ".join(str(after.get("value")).lower().split()):
+                return self._fail("the request is still sitting in the box, it wasn't sent")
             log(f"Ask the Claude app: sent {task[:100]!r}")
             self.until = time.time() + 60 * float(S.get("controlMaxMinutes", 10))
             DISPLAY.show("answer", heard=task[:140], title="Claude app", text="Claude is working on it. Say \"stop\" to cancel.",
@@ -2340,6 +2364,7 @@ class AskApp:
                 time.sleep(1)
         except Exception as e:
             log(f"Ask the Claude app problem: {e!r}")
+            self._fail("something went wrong")
         finally:
             was = self.active
             self.active = False
