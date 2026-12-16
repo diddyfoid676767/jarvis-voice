@@ -950,6 +950,19 @@ class ClaudeVoice:
                         cmd = self.cmds.get(timeout=0.03 if self.state == "open" else 0.1)   # read Claude's text more often while a chat is open
                     except queue.Empty:
                         cmd = None
+                        if (self.state == "closed" and getattr(self, "deferred_transcript", "") and time.time() > getattr(self, "mem_due", 0)
+                                and S["autoMemory"] and not self.memory_paused and not getattr(self, "paused_url", "")
+                                and self.cmds.empty() and not DISPLAY_BUSY()):
+                            tr, self.deferred_transcript = self.deferred_transcript, ""
+                            try:
+                                if self.prepared and "/chat/" in page.url:     # the ready-made chat is thrown away (deleted) first
+                                    self._delete_chat(page, page.url)
+                                    self.prepared = False
+                                self._extract_memory(page, tr)
+                            except Exception as e:
+                                log(f"Memory step problem: {str(e)[:100]}")
+                            self._prepare(page)
+                            continue
                     if cmd == "open":
                         try:
                             log("Opening Claude's window")
@@ -1063,13 +1076,10 @@ class ClaudeVoice:
                         self.closing = False
                         self._window(browser, page, "minimized")
                         self.closed.set()
-                        if S["autoMemory"] and deleted and not self.memory_paused and self.cmds.empty():
-                            prev = getattr(self, "deferred_transcript", "")
-                            self.deferred_transcript = ""
-                            if transcript or prev:
-                                self._extract_memory(page, (prev + "\n" + transcript).strip())
-                        elif transcript and S["autoMemory"] and deleted:
-                            self.deferred_transcript = (getattr(self, "deferred_transcript", "") + "\n" + transcript).strip()   # runs hidden, after Claude's window is already put away
+                        if S["autoMemory"] and deleted and not self.memory_paused and transcript:
+                            # note-saving waits until things are quiet (10 min after the last chat), so the next chat is ready fast
+                            self.deferred_transcript = (getattr(self, "deferred_transcript", "") + "\n" + transcript).strip()
+                            self.mem_due = time.time() + 600
                         self._prepare(page)      # get the next chat ready ahead of time
                     elif self.state == "open" and not self.closing:
                         try:
@@ -1688,6 +1698,9 @@ def _spotify_token():
     return _SPOTIFY_TOKEN[0]
 
 
+_SP_QUEUE = {"items": [], "pos": 0}      # tracks lined up after the one playing, for "next song" / "previous song"
+
+
 def _spotify_find(query):
     """Returns a Spotify URI to play for 'blinding lights', 'drake', 'chill playlist'..., or None."""
     tok = _spotify_token()
@@ -1697,21 +1710,36 @@ def _spotify_find(query):
     want_pl = "playlist" in query
     types = "playlist" if want_pl else "track,artist"
     req = urllib.request.Request("https://api.spotify.com/v1/search?" + urllib.parse.urlencode(
-        {"q": q.replace(" by ", " "), "type": types, "limit": 3, "market": "AU"}), headers={"Authorization": "Bearer " + tok})
+        {"q": q.replace(" by ", " "), "type": types, "limit": 8, "market": "AU"}), headers={"Authorization": "Bearer " + tok})
     d = json.loads(secure_read(req).decode("utf-8-sig"))
     def img(o):
         im = (o.get("images") or (o.get("album") or {}).get("images") or [])
         return im[0]["url"] if im else ""
     for p in (d.get("playlists", {}).get("items") or []):
         if p:
+            _SP_QUEUE["items"], _SP_QUEUE["pos"] = [], 0
             return {"uri": p["uri"], "title": p.get("name", ""), "artist": (p.get("owner") or {}).get("display_name", ""), "art": img(p)}
-    tr = (d.get("tracks", {}).get("items") or [])
-    if tr:
-        t = tr[0]
+    def track_meta(t):
         return {"uri": t["uri"], "title": t.get("name", ""), "artist": ", ".join(x["name"] for x in t.get("artists", [])[:2]), "art": img(t)}
-    ar = (d.get("artists", {}).get("items") or [])
-    if ar:
+    tr = [t for t in (d.get("tracks", {}).get("items") or []) if t]
+    ar = [a for a in (d.get("artists", {}).get("items") or []) if a]
+    # an artist name on its own ("play drake"): line up that artist's top tracks
+    if ar and (not tr or q.lower().strip() == ar[0].get("name", "").lower().strip()):
+        try:
+            rq = urllib.request.Request("https://api.spotify.com/v1/artists/" + ar[0]["id"] + "/top-tracks?market=AU",
+                                        headers={"Authorization": "Bearer " + tok})
+            top = [t for t in json.loads(secure_read(rq).decode("utf-8-sig")).get("tracks", []) if t]
+            if top:
+                items = [track_meta(t) for t in top]
+                _SP_QUEUE["items"], _SP_QUEUE["pos"] = items, 0
+                return items[0]
+        except Exception as e:
+            log(f"Artist top tracks problem: {str(e)[:80]}")
         return {"uri": ar[0]["uri"], "title": ar[0].get("name", ""), "artist": "", "art": img(ar[0])}
+    if tr:
+        items = [track_meta(t) for t in tr]
+        _SP_QUEUE["items"], _SP_QUEUE["pos"] = items, 0
+        return items[0]
     return None
 
 
@@ -1745,6 +1773,18 @@ def play_spotify(query):
             return True
         except Exception:
             return False
+
+
+def spotify_step(delta):
+    """'Next song' / 'previous song' in the dashboard player: opens the neighbouring track from the last search."""
+    items, pos = _SP_QUEUE["items"], _SP_QUEUE["pos"] + delta
+    if not items or not (0 <= pos < len(items)):
+        return False
+    _SP_QUEUE["pos"] = pos
+    t = items[pos]
+    DISPLAY.set_panel("open", kind="spotify", uri=t["uri"], title=t["title"], artist=t["artist"], art=t["art"])
+    log(f"Spotify: {'next' if delta > 0 else 'previous'} track ({pos + 1}/{len(items)})")
+    return True
 
 
 MEDIA_RE = [
@@ -1874,11 +1914,21 @@ def run_voice_command(said):
             DISPLAY.set_panel("close")
         DISPLAY.show("idle")
         return "back"
+    if DISPLAY.panel.get("kind") != "none" and re.search(r"\b(exit|leave|close|get out of) (?:the )?(?:full ?screen|big player|music view)\b|\b(?:minimi[sz]e|shrink) (?:the )?(?:player|music|view)\b|\bsmall player\b", t):
+        DISPLAY.set_panel("mini")
+        return "mini"
+    if DISPLAY.panel.get("kind") != "none" and re.search(r"\b(?:full ?screen|big player|maximi[sz]e) (?:the )?(?:player|music|view)\b|\b(?:go|make it) full ?screen\b", t):
+        DISPLAY.set_panel("full")
+        return "full"
     for pat, key, n in MEDIA_RE:
         if re.search(pat, t):
             if DISPLAY.panel.get("kind") == "spotify" and DISPLAY.panel.get("command") != "close" and key in ("playpause", "next", "prev"):
-                DISPLAY.set_panel(key)      # the player on the dashboard handles it (next/prev may be ignored by the page)
-                return key
+                if key == "playpause":
+                    DISPLAY.set_panel(key)
+                    return key
+                return key if spotify_step(1 if key == "next" else -1) else None
+            if key in ("next", "prev") and DISPLAY.panel.get("kind") == "spotify":
+                return None
             return key if press_media(key, n) else None
     m = re.search(SPOTIFY_RE, t)
     if m:
@@ -1904,6 +1954,11 @@ def run_voice_command(said):
                 return "tv"
             return "tv" if open_on_tv(url) else None
     return None
+
+
+def DISPLAY_BUSY():
+    """True while Jarvis is speaking or a laptop task is running (don't start background chores)."""
+    return VOICE.speaking.is_set() or CONTROL.running
 
 
 def busy_marker():
