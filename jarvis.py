@@ -718,6 +718,8 @@ def _win_tidy(hide_claude=True, refocus=True):
     try:
         import ctypes
         from ctypes import wintypes
+        if ASKAPP.active:
+            refocus = False        # a hand-off to the Claude app is typing right now: don't pull focus away from it
         u = ctypes.windll.user32
         found = {"dash": None, "claude": []}
         # only windows that belong to Jarvis's own Chrome (profile jarvis-chrome): never the Claude desktop app
@@ -2218,6 +2220,18 @@ if ($Action -eq "newchat") {
     catch { try { $hit.SetFocus(); $out.detail = "focused only: " + $hit.Current.Name } catch { $out.detail = "found but not clickable" } }
   } else { $out.detail = "no New chat button seen" }
 }
+elseif ($Action -eq "send") {
+  $els = Find-All @($CT::Button)
+  $hit = $null
+  foreach ($e in $els) {
+    $n = [string]$e.Current.Name
+    if ($n -match '^\s*(Send|Send message|Send prompt|Submit)\s*$' -and -not $e.Current.IsOffscreen) { $hit = $e }
+  }
+  if ($hit) {
+    try { ($hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke(); $out.ok = $true; $out.detail = "invoked: " + $hit.Current.Name }
+    catch { $out.detail = "send button found but not clickable" }
+  } else { $out.detail = "no Send button seen" }
+}
 elseif ($Action -eq "composer") {
   $els = Find-All @($CT::Edit, $CT::Document)
   $best = $null; $pref = $null
@@ -2296,10 +2310,11 @@ class AskApp:
         except Exception as e:
             return {"ok": False, "detail": f"uia problem: {str(e)[:80]}", "names": []}
 
-    def start(self, task, context=""):
+    def start(self, task, context="", on_sent=None):
         if self.active:
             return False
         self.active = True
+        self.on_sent = on_sent
         threading.Thread(target=self._run, args=(task, context), daemon=True).start()
         return True
 
@@ -2368,19 +2383,31 @@ class AskApp:
                 self._keys(0x11, 0x56)                      # Ctrl+V into the (verified) chat box
                 time.sleep(0.6)
             stuck = True
-            for attempt in (1, 2):
-                self._keys(0x0D)                            # Enter: send
+            for attempt in (1, 2, 3):
+                if attempt in (1, 3):
+                    sb = self._uia(h, "send")                # clicking Send needs no keyboard focus
+                    log(f"Ask the Claude app: Send button (try {attempt}): {sb.get('detail')}")
+                    if not sb.get("ok") and attempt == 1:
+                        self._front(h); time.sleep(0.4)
+                        self._keys(0x0D)
+                else:
+                    self._front(h); time.sleep(0.5)
+                    self._keys(0x0D)                        # Enter
                 time.sleep(2.0)
                 after = self._uia(h, "composer")
                 left = " ".join(str(after.get("value") or "").lower().split())
                 if not (after.get("ok") and left and want in left):
                     stuck = False                           # box is empty (or unreadable): it went
                     break
-                log(f"Ask the Claude app: still in the box after Enter (try {attempt})")
-                self._front(h); time.sleep(0.5)
+                log(f"Ask the Claude app: still in the box after try {attempt}")
             if stuck:
                 return self._fail("the request is still sitting in the box, it wasn't sent")
             log(f"Ask the Claude app: sent {task[:100]!r}")
+            if getattr(self, "on_sent", None):
+                try:
+                    self.on_sent()
+                except Exception:
+                    pass
             self.until = time.time() + 60 * float(S.get("controlMaxMinutes", 10))
             DISPLAY.show("answer", heard=task[:140], title="Claude app", text="Claude is working on it. Say \"stop\" to cancel.",
                          icon="🖥️", seconds=600, control="Claude app: " + task[:100])
@@ -2441,8 +2468,9 @@ def route_request(said, voice_chat):
         if task and not task.startswith("You are Jarvis") and getattr(voice_chat, "_app_sent", "") != task:
             voice_chat._app_sent = task
             log(f"Looks like a laptop job, handing it to the Claude app: {task[:100]!r}")
-            if ASKAPP.start(task, voice_chat.history_text()):
-                voice_chat.end_requested = True
+            def _done():
+                voice_chat.end_requested = True      # the voice chat steps aside only once the request has really been sent
+            ASKAPP.start(task, voice_chat.history_text(), on_sent=_done)
 
 
 def run_voice_command(said):
